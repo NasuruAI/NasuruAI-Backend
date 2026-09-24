@@ -40,7 +40,7 @@ dependencies = [
     # published HTML is produced once, by one code path, and sanitised before
     # it is ever stored — the frontend never trusts a body it did not get from
     # this pipeline.
-    "markdown-it-py==3.0.0",
+    "markdown-it-py==4.2.0",
     "linkify-it-py==2.0.3",          # turns a pasted bare URL into a link
     "nh3==0.2.21",                    # Ammonia bindings: HTML sanitiser
     # Claude drafts outlines, bodies and search metadata for the editorial
