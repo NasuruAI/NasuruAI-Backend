@@ -47,7 +47,7 @@ dependencies = [
     # works, it just has no assist.
     "anthropic==0.75.0",
     # --- Security / ops ---
-    "cryptography==45.0.6",           # gateway key encryption at rest
+    "cryptography==50.0.1",           # gateway key encryption at rest
     "django-ratelimit==4.1.0",
     "django-filter==25.1",
     "drf-spectacular==0.28.0",        # OpenAPI schema for the Next.js client
