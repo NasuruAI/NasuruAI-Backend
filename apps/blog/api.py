@@ -173,6 +173,8 @@ class PublicAuthorViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_field = "slug"
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):  # schema generation: no database needed
+            return AuthorProfile.objects.none()
         if not BlogSettings.load().author_pages_enabled:
             return AuthorProfile.objects.none()
         return AuthorProfile.objects.filter(is_public=True).select_related("user")
