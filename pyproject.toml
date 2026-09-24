@@ -21,7 +21,7 @@ dependencies = [
     "phonenumbers==9.0.40",           # phone sign-up: one E.164 number however it is typed
     # --- Async / queue ---
     "celery==5.5.3",
-    "redis==6.4.0",
+    "redis==8.1.0",
     "django-celery-beat==2.8.1",      # periodic reconciliation jobs
     "django-celery-results==2.6.0",
     # --- HTTP ---
