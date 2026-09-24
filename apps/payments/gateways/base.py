@@ -93,7 +93,7 @@ def get_gateway(config) -> BaseGateway:
 
     # MockGateway refuses to construct outside a development configuration, so
     # registering it here cannot make it reachable in production.
-    adapters = {
+    adapters: dict[str, type[BaseGateway]] = {
         "paystack": PaystackGateway,
         "flutterwave": FlutterwaveGateway,
         "mock": MockGateway,

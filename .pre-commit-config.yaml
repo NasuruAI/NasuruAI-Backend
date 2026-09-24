@@ -1,0 +1,32 @@
+# The checks every commit must pass, run by .githooks/pre-commit on the staged
+# files and by CI on the whole tree (.github/workflows/backend-ci.yml), so the
+# same rules hold on every clone and every fork. See docs/ci.md.
+#
+# Local hooks on purpose: they use the exact tool versions pinned in uv.lock,
+# so the hook, CI and `make lint` can never disagree about a result.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff (lint)
+        entry: uv run --frozen ruff check --force-exclude
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff (format)
+        entry: uv run --frozen ruff format --check --force-exclude
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy (types)
+        # Whole-program: a change in one module can break the types of another.
+        entry: uv run --frozen mypy apps config
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: uv-lock
+        name: uv.lock matches pyproject.toml
+        entry: uv lock --check
+        language: system
+        files: ^(pyproject\.toml|uv\.lock)$
+        pass_filenames: false

@@ -170,7 +170,8 @@ def grounded(
         f"<facts>\n{_facts_block(facts)}\n</facts>\n<job>\n{_job_block(job)}\n</job>\n"
         f"<task>{task}</task>\n<help>{help_text[:500]}</help>\nCharacter limit: {limit}."
     )
-    written, problems = None, []
+    written = None
+    problems: list[str] = []
     for attempt in range(2):
         request = (
             prompt

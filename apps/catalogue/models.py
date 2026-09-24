@@ -6,6 +6,7 @@ Every row a candidate sees carries its source and verified date
 command) and are maintained by researchers; nothing here is invented.
 """
 
+from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
@@ -183,3 +184,44 @@ class Scholarship(SourcedModel, BaseModel):
 
     def __str__(self) -> str:
         return self.name
+
+
+class AgencyHandoff(BaseModel):
+    """A candidate asking the agency to handle their applications (US-404, M4-7).
+
+    Created only with explicit consent to a specific version of the disclosure
+    that the agency is a sister company and may earn a commission from schools.
+    Until then, nothing about the candidate reaches the agency."""
+
+    class Status(models.TextChoices):
+        REQUESTED = "requested", "Requested"
+        IN_PROGRESS = "in_progress", "In progress"
+        CLOSED = "closed", "Closed"
+        WITHDRAWN = "withdrawn", "Withdrawn by the candidate"
+
+    OPEN = (Status.REQUESTED, Status.IN_PROGRESS)
+
+    candidate = models.ForeignKey("candidates.Candidate", on_delete=models.CASCADE, related_name="handoffs")
+    programmes = models.ManyToManyField(Programme, blank=True, related_name="+")
+    message = models.TextField(blank=True, max_length=2000)
+    disclosure_version = models.CharField(max_length=20)
+    consented_at = models.DateTimeField()
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.REQUESTED, db_index=True)
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    staff_note = models.TextField(blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["candidate"],
+                condition=models.Q(status__in=["requested", "in_progress"]),
+                name="one_open_handoff_per_candidate",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Handoff {self.pk} ({self.status})"

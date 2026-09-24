@@ -52,7 +52,7 @@ ALWAYS_EMAIL = {Category.ACCOUNT}
 CHOOSABLE = [Channel.PUSH, Channel.EMAIL, Channel.WHATSAPP, Channel.TELEGRAM]
 MAX_ATTEMPTS = 4
 STUCK_AFTER = timedelta(minutes=5)
-_AGENCY_CATEGORY = {
+_AGENCY_CATEGORY: dict[str, str] = {
     Category.DEADLINE: Notification.Category.APPLICATION,
     Category.FOLLOW_UP: Notification.Category.APPLICATION,
     Category.TASK: Notification.Category.APPLICATION,
@@ -93,7 +93,7 @@ def reachable(user, channel: str) -> bool:
 
 
 def channels_for(user, category: str) -> list[str]:
-    return [Channel.IN_APP] + [c for c in CHOOSABLE if wants(user, category, c) and reachable(user, c)]
+    return [str(Channel.IN_APP)] + [c for c in CHOOSABLE if wants(user, category, c) and reachable(user, c)]
 
 
 # ---------------------------------------------------------------------------

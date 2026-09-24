@@ -220,11 +220,11 @@ def review(
         report.published = bool(publish)
         report.save()
         if confirm:
-            if report.employer_id:
+            if report.employer is not None:
                 services.update_employer(
                     report.employer, is_blocked=True, moderation_note=f"Confirmed scam: {note}"[:2000]
                 )
-            if report.job_id:
+            if report.job is not None:
                 services.set_job_hidden(report.job, True, f"Confirmed scam report {report.pk}.")
                 report.job.reports.filter(status=ScamReport.Status.OPEN).update(
                     status=ScamReport.Status.CONFIRMED,

@@ -24,7 +24,7 @@ from .schema import (
     iter_fields,
 )
 
-EMPTY = (None, "", [], {})
+EMPTY: tuple[object, ...] = (None, "", [], {})
 
 
 class SubmissionError(ValueError):

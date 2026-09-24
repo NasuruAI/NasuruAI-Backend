@@ -50,7 +50,9 @@ def resolve_code(raw_code: str) -> ReferralCode | None:
 # --------------------------------------------------------------------------
 # Fraud checks
 # --------------------------------------------------------------------------
-def detect_fraud_signals(code: ReferralCode, student, *, ip: str = None, fingerprint: str = "") -> list[str]:
+def detect_fraud_signals(
+    code: ReferralCode, student, *, ip: str | None = None, fingerprint: str = ""
+) -> list[str]:
     """Return human-readable reasons this attribution looks wrong.
 
     Deliberately cheap and conservative: it flags for review, it does not
@@ -62,7 +64,7 @@ def detect_fraud_signals(code: ReferralCode, student, *, ip: str = None, fingerp
     if code.student_id and code.student_id == student.pk:
         reasons.append("Self-referral: the code belongs to this student.")
 
-    if code.student_id and code.student.user.email.lower() == student.user.email.lower():
+    if code.student is not None and code.student.user.email and code.student.user.email == student.user.email:
         reasons.append("Referrer and referee share an email address.")
 
     if ip:
@@ -71,7 +73,7 @@ def detect_fraud_signals(code: ReferralCode, student, *, ip: str = None, fingerp
         ).exclude(referred_student=student)
         if same_ip.exists():
             reasons.append(f"{same_ip.count()} earlier signup(s) on this code from the same IP.")
-        if code.student_id and code.student.user.last_login_ip == ip:
+        if code.student is not None and code.student.user.last_login_ip == ip:
             reasons.append("Signup IP matches the referrer's last login IP.")
 
     if fingerprint:
@@ -97,7 +99,7 @@ def detect_fraud_signals(code: ReferralCode, student, *, ip: str = None, fingerp
 # --------------------------------------------------------------------------
 @transaction.atomic
 def record_signup(
-    student, code: ReferralCode, *, ip: str = None, fingerprint: str = ""
+    student, code: ReferralCode, *, ip: str | None = None, fingerprint: str = ""
 ) -> ReferralEvent | None:
     """Attribute a new student to a code. Earns nothing on its own."""
     if not code.is_usable:
@@ -197,7 +199,7 @@ def find_matching_rule(code: ReferralCode, trigger: str) -> ReferralRewardRule |
     return None
 
 
-def _maybe_reward(event: ReferralEvent, payment_amount: Decimal = None) -> ReferralReward | None:
+def _maybe_reward(event: ReferralEvent, payment_amount: Decimal | None = None) -> ReferralReward | None:
     rule = find_matching_rule(event.code, event.event_type)
     if rule is None:
         return None

@@ -84,6 +84,8 @@ admin_router.register("cost-estimates", pricing_api.AdminCostEstimateViewSet, ba
 auth_patterns = [
     path("signup/", accounts_views.SignupView.as_view(), name="signup"),
     path("login/", accounts_views.LoginView.as_view(), name="login"),
+    path("phone/code/", accounts_views.PhoneCodeRequestView.as_view(), name="phone-code"),
+    path("phone/verify/", accounts_views.PhoneCodeVerifyView.as_view(), name="phone-verify"),
     path("token/refresh/", TokenRefreshView.as_view(), name="token-refresh"),
     path("token/verify/", TokenVerifyView.as_view(), name="token-verify"),
     path("verify-email/", accounts_views.VerifyEmailView.as_view(), name="verify-email"),

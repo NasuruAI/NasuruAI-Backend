@@ -58,7 +58,7 @@ class PostRevisionInline(admin.TabularInline):
     readonly_fields = fields
     ordering = ("-created_at",)
 
-    def has_add_permission(self, request, obj) -> bool:
+    def has_add_permission(self, request, obj=None) -> bool:
         return False
 
 

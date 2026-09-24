@@ -200,6 +200,8 @@ def move(
         before = (
             Application.objects.filter(pk=app_id, candidate=candidate).values_list("state", flat=True).first()
         )
+        if before is None:
+            raise Application.DoesNotExist
         updated = Application.objects.filter(
             pk=app_id,
             candidate=candidate,

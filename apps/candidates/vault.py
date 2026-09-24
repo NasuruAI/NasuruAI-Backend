@@ -80,9 +80,9 @@ def _data_key(candidate) -> bytes:
 
     key = CandidateKey.objects.filter(candidate_id=candidate.pk).first()
     if key is None:
-        key_id, master = _current_master()
+        key_id, current = _current_master()
         dek, nonce = AESGCM.generate_key(bit_length=256), os.urandom(NONCE)
-        wrapped = nonce + AESGCM(master).encrypt(nonce, dek, str(candidate.pk).encode())
+        wrapped = nonce + AESGCM(current).encrypt(nonce, dek, str(candidate.pk).encode())
         try:
             with transaction.atomic():
                 key = CandidateKey.objects.create(

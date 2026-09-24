@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -28,6 +29,9 @@ from apps.taskq import api as taskq
 from apps.taskq.models import TaskRun
 
 from .models import AtsRegressionRun
+
+if TYPE_CHECKING:
+    from apps.candidates.models import CandidateDocument
 
 ALERT_BELOW = Decimal("0.90")
 FORMS_PER_ATS = 20
@@ -158,7 +162,7 @@ def mask(value):
 
 def queue_stats() -> dict:
     now = timezone.now()
-    queues = {}
+    queues: dict[str, dict] = {}
     for row in TaskRun.objects.values("queue", "state").annotate(n=Count("pk")):
         queues.setdefault(row["queue"], {"queue": row["queue"], "counts": {}, "lag_seconds": 0})["counts"][
             row["state"]
@@ -166,9 +170,9 @@ def queue_stats() -> dict:
     due = TaskRun.objects.filter(
         state__in=[TaskRun.State.PENDING, TaskRun.State.DISPATCHED], not_before__lte=now
     )
-    for row in due.values("queue").annotate(oldest=Min("not_before")):
-        queues.setdefault(row["queue"], {"queue": row["queue"], "counts": {}, "lag_seconds": 0})
-        queues[row["queue"]]["lag_seconds"] = int((now - row["oldest"]).total_seconds())
+    for due_row in due.values("queue").annotate(oldest=Min("not_before")):
+        queues.setdefault(due_row["queue"], {"queue": due_row["queue"], "counts": {}, "lag_seconds": 0})
+        queues[due_row["queue"]]["lag_seconds"] = int((now - due_row["oldest"]).total_seconds())
     dead = TaskRun.objects.filter(state=TaskRun.State.DEAD, finished_at__gte=now - timedelta(days=7))
     groups: dict[tuple, dict] = {}
     for task in dead.order_by("-finished_at")[:500]:
@@ -292,7 +296,7 @@ class SupportError(Exception):
     code = "support_error"
 
 
-def open_document(staff, candidate, document_id, reason: str) -> tuple[bytes, object]:
+def open_document(staff, candidate, document_id, reason: str) -> tuple[bytes, CandidateDocument]:
     """A document, opened by staff for a stated reason. Logged three ways and the candidate is told."""
     from apps.candidates import services as candidate_services
 

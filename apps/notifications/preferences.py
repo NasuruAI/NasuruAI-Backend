@@ -115,7 +115,7 @@ def resolve(user, category: str, *, urgent: bool | None = None) -> list[str]:
     stored = stored_preferences(user)
     quiet = (not urgent) and in_quiet_hours(user)
 
-    chosen = []
+    chosen: list[str] = []
     for channel in CHOOSABLE_CHANNELS:
         if channel not in available:
             continue

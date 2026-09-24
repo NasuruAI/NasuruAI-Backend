@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
+from typing import Any
 
 from django.db import IntegrityError, transaction
 from django.db.models import F
@@ -276,7 +277,7 @@ def sync_todos(candidate, pathway: Pathway) -> None:
     (never deleted: the candidate sees what they achieved); gaps that reopen
     reopen their to-do. The stale-rule gap is ours to fix, not theirs.
     """
-    wanted: dict[str, tuple[str, str, int, object]] = {}
+    wanted: dict[str, tuple[str, str, int, Any]] = {}
     route_ids = dict(Route.objects.filter(code__in=pathway.codes).values_list("code", "pk"))
     order = 0
     for step in pathway.steps:

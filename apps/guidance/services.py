@@ -143,7 +143,7 @@ def checklist(candidate, route) -> list[dict]:
         if rule.key in covered:
             continue
         outcome = outcomes.get(rule.key)
-        status = {"pass": "done", "fail": "todo"}.get(outcome, "unknown")
+        status = {"pass": "done", "fail": "todo"}.get(outcome or "", "unknown")
         text = rule.gap_text.replace(
             "{value}", f"{rule.value:,}" if isinstance(rule.value, (int, float)) else str(rule.value or "")
         )

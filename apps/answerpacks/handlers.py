@@ -10,7 +10,7 @@ from apps.taskq.registry import task
 from . import extract, fill, services, write
 from .models import Answer, AnswerPack, FormSchema, GeneratedDocument
 
-FAILURE_MESSAGES = {
+FAILURE_MESSAGES: dict[str, str] = {
     FormSchema.Status.UNSUPPORTED: "form_unsupported",
     FormSchema.Status.FAILED: "form_failed",
 }

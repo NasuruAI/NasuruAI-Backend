@@ -21,7 +21,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 #: UK classes, best first. The index is the rank used for comparisons.
 UK_CLASSES = ["first", "2:1", "2:2", "third", "pass"]
-UK_LABELS = {
+UK_LABELS: dict[str | None, str] = {
     "first": "First",
     "2:1": "Upper second (2:1)",
     "2:2": "Lower second (2:2)",

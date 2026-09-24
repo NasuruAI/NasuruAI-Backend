@@ -1,20 +1,30 @@
 """Serializers for the application board."""
 
+from typing import cast
+
 from rest_framework import serializers
 
-from .models import TRANSITIONS, Application, Event, State, Suggestion
+from .models import TRANSITIONS, Application, Event, InboxConnection, State, Suggestion
 
 
 class EventSerializer(serializers.ModelSerializer):
     class Meta:
         model = Event
-        fields = ("from_state", "to_state", "version", "actor", "note", "created_at")
+        fields: tuple[str, ...] = ("from_state", "to_state", "version", "actor", "note", "created_at")
 
 
 class SuggestionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Suggestion
-        fields = ("id", "proposed_state", "based_on_version", "source", "summary", "status", "created_at")
+        fields: tuple[str, ...] = (
+            "id",
+            "proposed_state",
+            "based_on_version",
+            "source",
+            "summary",
+            "status",
+            "created_at",
+        )
 
 
 class CardSerializer(serializers.ModelSerializer):
@@ -24,7 +34,7 @@ class CardSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Application
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "kind",
             "job",
@@ -53,12 +63,13 @@ class CardDetailSerializer(CardSerializer):
     suggestions = serializers.SerializerMethodField()
 
     class Meta(CardSerializer.Meta):
-        fields = (*CardSerializer.Meta.fields, "events", "suggestions")
+        fields: tuple[str, ...] = (*CardSerializer.Meta.fields, "events", "suggestions")
 
     def get_suggestions(self, obj) -> list[dict]:
-        return SuggestionSerializer(
-            obj.suggestions.exclude(status=Suggestion.Status.DISMISSED), many=True
-        ).data
+        return cast(
+            "list[dict]",
+            SuggestionSerializer(obj.suggestions.exclude(status=Suggestion.Status.DISMISSED), many=True).data,
+        )
 
 
 class CreateCardSerializer(serializers.Serializer):
@@ -84,3 +95,36 @@ class MoveSerializer(serializers.Serializer):
 class NotesSerializer(serializers.Serializer):
     notes = serializers.CharField(allow_blank=True, max_length=10000)
     version = serializers.IntegerField(min_value=1)
+
+
+# ---------------------------------------------------------------------------
+# Inbox connection (US-504)
+# ---------------------------------------------------------------------------
+
+
+class InboxConnectionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = InboxConnection
+        fields: tuple[str, ...] = (
+            "provider",
+            "email_address",
+            "scopes",
+            "status",
+            "last_synced_at",
+            "last_error",
+            "created_at",
+        )
+        read_only_fields = fields
+
+
+class InboxAuthorizationSerializer(serializers.Serializer):
+    authorization_url = serializers.URLField()
+
+
+class InboxCallbackSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=2000)
+    state = serializers.CharField(max_length=2000)
+
+
+class InboxSyncResultSerializer(serializers.Serializer):
+    suggestions = serializers.IntegerField()

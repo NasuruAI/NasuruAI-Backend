@@ -21,6 +21,7 @@ prepared (retry-safe), refunded if they can't be.
 from __future__ import annotations
 
 import statistics
+from typing import Any
 
 from django.db import IntegrityError, transaction
 from django.db.models import Max, Q
@@ -231,7 +232,7 @@ def score(attempt: Attempt) -> dict:
     )
     words = len(attempt.transcript.split())
     pace_score, wpm = pace(words, attempt.duration_seconds)
-    scores = {
+    scores: dict[str, Any] = {
         "content": judged.content,
         "clarity": judged.clarity,
         "pace": pace_score,

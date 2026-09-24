@@ -13,13 +13,13 @@ from .models import (
 class CountrySerializer(serializers.ModelSerializer):
     class Meta:
         model = Country
-        fields = ("id", "name", "iso_code", "is_active")
+        fields: tuple[str, ...] = ("id", "name", "iso_code", "is_active")
 
 
 class RequirementCategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = RequirementCategory
-        fields = ("id", "name", "slug", "description", "icon", "display_order", "is_active")
+        fields: tuple[str, ...] = ("id", "name", "slug", "description", "icon", "display_order", "is_active")
 
 
 class RequirementItemSerializer(serializers.ModelSerializer):
@@ -27,7 +27,7 @@ class RequirementItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RequirementItem
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "requirement_set",
             "category",
@@ -66,7 +66,7 @@ class ProgrammeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Programme
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "school",
             "school_name",
@@ -93,7 +93,7 @@ class SchoolSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = School
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "name",
             "slug",
@@ -120,7 +120,7 @@ class StaffSchoolSerializer(SchoolSerializer):
     """Adds the commercial fields, which students must never see."""
 
     class Meta(SchoolSerializer.Meta):
-        fields = (*SchoolSerializer.Meta.fields, "is_partner", "commission_notes")
+        fields: tuple[str, ...] = (*SchoolSerializer.Meta.fields, "is_partner", "commission_notes")
 
 
 class SchoolRequirementSetSerializer(serializers.ModelSerializer):
@@ -130,7 +130,7 @@ class SchoolRequirementSetSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = SchoolRequirementSet
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "school",
             "school_name",

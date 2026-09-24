@@ -7,6 +7,7 @@ production. Never put real secrets in this file — they belong in the env.
 
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import environ
 from django.core.exceptions import ImproperlyConfigured
@@ -156,6 +157,28 @@ AUTH_PASSWORD_VALIDATORS = [
 # Shown in the user's authenticator app beside the account name.
 MFA_ISSUER_NAME = env("MFA_ISSUER_NAME", default="Nasuru")
 
+# Phone sign-up (US-001). Numbers typed without a country code are read in this
+# region. SMS goes through PHONE_OTP_SMS_BACKEND: "console" logs the code
+# (development only; refused when deployed), "termii" sends on Termii's DND
+# route. WhatsApp codes use the notifications WhatsApp account and an approved
+# authentication template.
+PHONE_DEFAULT_REGION = env("PHONE_DEFAULT_REGION", default="NG")
+PHONE_OTP_SMS_BACKEND = env("PHONE_OTP_SMS_BACKEND", default="console")
+TERMII_API_KEY = env("TERMII_API_KEY", default="")
+TERMII_SENDER_ID = env("TERMII_SENDER_ID", default="Nasuru")
+TERMII_BASE_URL = env("TERMII_BASE_URL", default="https://api.ng.termii.com")
+WHATSAPP_OTP_TEMPLATE = env("WHATSAPP_OTP_TEMPLATE", default="")
+WHATSAPP_OTP_TEMPLATE_LANGUAGE = env("WHATSAPP_OTP_TEMPLATE_LANGUAGE", default="en")
+
+# Read-only inbox connection (US-504): a Google OAuth client with only the
+# gmail.readonly scope enabled. Without it, connecting is reported unavailable.
+GOOGLE_OAUTH_CLIENT_ID = env("GOOGLE_OAUTH_CLIENT_ID", default="")
+GOOGLE_OAUTH_CLIENT_SECRET = env("GOOGLE_OAUTH_CLIENT_SECRET", default="")
+GOOGLE_OAUTH_REDIRECT_URI = env(
+    "GOOGLE_OAUTH_REDIRECT_URI", default="http://localhost:3000/ai/inbox/callback"
+)
+INBOX_FIRST_SYNC_DAYS = env.int("INBOX_FIRST_SYNC_DAYS", default=14)
+
 # --------------------------------------------------------------------------
 # I18N — Nigeria-based operation
 # --------------------------------------------------------------------------
@@ -185,7 +208,7 @@ if PAYMENTS_MOCK_MODE and (ENVIRONMENT == "production" or not DEBUG):
 # --------------------------------------------------------------------------
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-STORAGES = {
+STORAGES: dict[str, dict[str, Any]] = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
@@ -276,6 +299,12 @@ REST_FRAMEWORK = {
         # Brute-forcing a 6-digit code is only expensive if the attempts are
         # capped; 10/hour makes the search space unusable.
         "mfa": "10/hour",
+        # Phone sign-in codes, per IP. The per-number limit (5 an hour) is in
+        # apps.accounts.phone_auth; these stop one address cycling numbers.
+        "phone_otp": "20/hour",
+        "phone_verify": "30/hour",
+        # A manual inbox sync calls Google; the hourly beat does the rest.
+        "inbox_sync": "6/hour",
         # A blanket ceiling for everything else. Generous enough that no real
         # session notices, low enough that scripted enumeration does.
         "user": "1000/hour",
@@ -362,6 +391,8 @@ SPECTACULAR_SETTINGS = {
         "CheckStatusEnum": "apps.jobs.models.OfferCheck.Status",
         "AnswerPackStatusEnum": "apps.answerpacks.models.AnswerPack.Status",
         "ScamReportStatusEnum": "apps.jobs.models.ScamReport.Status",
+        "HandoffStatusEnum": "apps.catalogue.models.AgencyHandoff.Status",
+        "InboxConnectionStatusEnum": "apps.tracking.models.InboxConnection.Status",
     },
 }
 
@@ -412,6 +443,12 @@ CELERY_BEAT_SCHEDULE = {
     "candidates-expire-exports": {"task": "candidates.expire_exports", "schedule": 24 * 60 * 60.0},
     # Staff operations (B20): the nightly ATS regression (M3-10).
     "ops-nightly-ats-regression": {"task": "ops.nightly_ats_regression", "schedule": 24 * 60 * 60.0},
+    # Phone sign-in codes (US-001) are useless after an hour; keep a day for support.
+    "accounts-purge-phone-codes": {"task": "accounts.purge_phone_codes", "schedule": 24 * 60 * 60.0},
+    # New matching jobs (US-204): one digest a day at most, keyed per day.
+    "jobs-job-alert-digests": {"task": "jobs.job_alert_digests", "schedule": 24 * 60 * 60.0},
+    # Read-only inboxes (US-504): emails become board suggestions, never moves.
+    "tracking-inbox-sync": {"task": "tracking.inbox_sync", "schedule": 60 * 60.0},
 }
 
 # --------------------------------------------------------------------------

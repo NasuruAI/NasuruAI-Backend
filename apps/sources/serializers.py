@@ -20,7 +20,7 @@ class PublicSourceSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Source
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "name",
             "url",
@@ -38,7 +38,7 @@ class PublicFactSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Fact
-        fields = ("key", "label", "country", "value", "unit", "provenance")
+        fields: tuple[str, ...] = ("key", "label", "country", "value", "unit", "provenance")
 
     def get_provenance(self, obj) -> dict:
         return ProvenanceField(obj).data
@@ -85,7 +85,7 @@ class SourceSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Source
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "name",
             "url",
@@ -128,13 +128,13 @@ class SourceSerializer(serializers.ModelSerializer):
 
 
 class ReviewItemSerializer(serializers.ModelSerializer):
-    source = PublicSourceSerializer(read_only=True)
+    source = PublicSourceSerializer(read_only=True)  # type: ignore[assignment]  # an API field named 'source'
     is_overdue = serializers.BooleanField(read_only=True)
     resolved_by_email = serializers.EmailField(source="resolved_by.email", read_only=True, default=None)
 
     class Meta:
         model = ReviewItem
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "source",
             "kind",
@@ -170,7 +170,7 @@ class FreshnessLogSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = FreshnessLog
-        fields = ("id", "action", "actor_email", "facts_reverified", "note", "created_at")
+        fields: tuple[str, ...] = ("id", "action", "actor_email", "facts_reverified", "note", "created_at")
 
 
 class FxRateSerializer(serializers.ModelSerializer):
@@ -178,7 +178,17 @@ class FxRateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = FxRate
-        fields = ("id", "base", "quote", "kind", "rate", "as_of", "source", "verified_at", "provenance")
+        fields: tuple[str, ...] = (
+            "id",
+            "base",
+            "quote",
+            "kind",
+            "rate",
+            "as_of",
+            "source",
+            "verified_at",
+            "provenance",
+        )
         read_only_fields = ("verified_at",)
 
     def get_provenance(self, obj) -> dict:
@@ -196,7 +206,7 @@ class FactSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Fact
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "key",
             "label",

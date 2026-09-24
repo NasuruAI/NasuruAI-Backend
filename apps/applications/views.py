@@ -1,3 +1,5 @@
+import uuid
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Q
@@ -11,6 +13,7 @@ from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
 from apps.accounts.permissions import HasAdminPermission, HasPlatformAccess, is_staff_user
 from apps.core import audit
+from apps.core.auth import authenticated_user, request_dict
 
 from .models import (
     Application,
@@ -69,12 +72,12 @@ class ApplicationViewSet(ModelViewSet):
 
         user = self.request.user
         if is_staff_user(user):
-            student_id = self.request.data.get("student")
+            student_id = request_dict(self.request).get("student")
             student = StudentProfile.objects.filter(pk=student_id).first() if student_id else None
             if student is None:
                 raise DRFValidationError({"student": ["Name the student this application belongs to."]})
         else:
-            student = user.student_profile
+            student = authenticated_user(self.request).student_profile
 
         application = serializer.save(student=student)
         try:
@@ -303,7 +306,7 @@ def _document_for_item(item: ChecklistItemInstance, student, title: str) -> Stud
             defaults={"title": title or item.label},
         )
         return document
-    if item.document_id:
+    if item.document is not None:
         return item.document
     return StudentDocument.objects.create(student=student, title=title or item.label)
 
@@ -361,11 +364,14 @@ class StudentDocumentViewSet(ModelViewSet):
                 return qs.none()
             qs = qs.filter(student__user=user)
         elif student_id := self.request.query_params.get("student"):
-            qs = qs.filter(student_id=student_id)
+            try:
+                qs = qs.filter(student_id=uuid.UUID(student_id))
+            except ValueError:
+                return qs.none()  # not an id at all: nothing matches, rather than a 500
         return qs.order_by("-updated_at")
 
     def perform_create(self, serializer):
-        serializer.save(student=self.request.user.student_profile)
+        serializer.save(student=authenticated_user(self.request).student_profile)
 
     def perform_destroy(self, instance):
         # Documents are archived, not deleted — they may be evidence in a

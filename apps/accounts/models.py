@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.core.validators import RegexValidator
 from django.db import models
@@ -13,7 +15,7 @@ phone_validator = RegexValidator(
 )
 
 
-class UserManager(BaseUserManager):
+class UserManager(BaseUserManager["User"]):
     use_in_migrations = True
 
     def _create_user(self, email, password, **extra):
@@ -31,6 +33,16 @@ class UserManager(BaseUserManager):
         extra.setdefault("is_superuser", False)
         return self._create_user(email, password, **extra)
 
+    def create_phone_user(self, phone_e164: str, **extra):
+        """A student who signed up with a verified phone number and no email.
+        There is no password: they sign in with a one-time code (US-001)."""
+        extra.setdefault("role", User.Role.STUDENT)
+        extra.setdefault("phone", phone_e164)
+        user = self.model(email=None, phone_e164=phone_e164, **extra)
+        user.set_unusable_password()
+        user.save(using=self._db)
+        return user
+
     def create_superuser(self, email, password=None, **extra):
         extra.setdefault("role", User.Role.SUPERADMIN)
         extra.setdefault("is_staff", True)
@@ -44,7 +56,10 @@ class UserManager(BaseUserManager):
 
 class User(BaseModel, AbstractBaseUser, PermissionsMixin):
     """Email-first account. Both students and staff are Users; what they can do
-    is decided by ``role`` plus the flags on their AdminProfile."""
+    is decided by ``role`` plus the flags on their AdminProfile.
+
+    A student may instead sign up with a phone number and no email (US-001):
+    ``email`` is then NULL and ``phone_e164`` is the verified, unique number."""
 
     class Role(models.TextChoices):
         STUDENT = "student", "Student"
@@ -56,10 +71,15 @@ class User(BaseModel, AbstractBaseUser, PermissionsMixin):
 
     STAFF_ROLES = {Role.COUNSELLOR, Role.REVIEWER, Role.FINANCE, Role.ADMIN, Role.SUPERADMIN}
 
-    email = models.EmailField(unique=True, db_index=True)
+    # NULL, never "", for phone-only accounts: unique allows many NULLs.
+    email = models.EmailField(unique=True, db_index=True, null=True, blank=True)
     first_name = models.CharField(max_length=100, blank=True)
     last_name = models.CharField(max_length=100, blank=True)
     phone = models.CharField(max_length=20, blank=True, validators=[phone_validator])
+    # The verified sign-in number, normalised to E.164. Unique, so two
+    # verifications of one number racing each other create one account.
+    phone_e164 = models.CharField(max_length=16, unique=True, null=True, blank=True)
+    phone_verified_at = models.DateTimeField(null=True, blank=True)
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.STUDENT, db_index=True)
 
     is_active = models.BooleanField(default=True)
@@ -77,24 +97,29 @@ class User(BaseModel, AbstractBaseUser, PermissionsMixin):
     objects = UserManager()
 
     USERNAME_FIELD = "email"
-    REQUIRED_FIELDS: list[str] = []
+    REQUIRED_FIELDS: ClassVar[list[str]] = []
 
     class Meta:
         ordering = ("-created_at",)
         indexes = [models.Index(fields=["role", "is_active"])]
 
     def __str__(self) -> str:
-        return self.get_full_name() or self.email
+        return self.get_full_name() or self.identifier
 
     def save(self, *args, **kwargs):
-        self.email = self.email.lower().strip()
+        self.email = (self.email or "").lower().strip() or None
         super().save(*args, **kwargs)
+
+    @property
+    def identifier(self) -> str:
+        """What identifies this account to a person: the email, else the number."""
+        return self.email or self.phone_e164 or ""
 
     def get_full_name(self) -> str:
         return f"{self.first_name} {self.last_name}".strip()
 
     def get_short_name(self) -> str:
-        return self.first_name or self.email.split("@")[0]
+        return self.first_name or (self.email or "").split("@")[0] or self.identifier
 
     @property
     def is_student(self) -> bool:
@@ -199,7 +224,7 @@ class StudentProfile(BaseModel, ArchivableModel):
     def advance_stage(self, stage: str) -> None:
         """Move forward only. Stages are a funnel, not a state machine to walk
         backwards — a paid student who goes quiet is marked DORMANT explicitly."""
-        order = [
+        order: list[str] = [
             self.Stage.REGISTERED,
             self.Stage.PAID,
             self.Stage.PROFILE_COMPLETE,
@@ -284,7 +309,7 @@ class AdminProfile(BaseModel):
         "can_support_candidates",
     ]
 
-    ROLE_DEFAULTS = {
+    ROLE_DEFAULTS: ClassVar[dict[str, list[str]]] = {
         User.Role.COUNSELLOR: [
             "can_manage_students",
             "can_review_documents",
@@ -351,6 +376,29 @@ class EmailVerificationToken(TimeStampedModel):
     @property
     def is_usable(self) -> bool:
         return self.used_at is None and self.expires_at > timezone.now()
+
+
+class PhoneOtp(TimeStampedModel):
+    """One sign-in code sent to a phone number (US-001).
+
+    Only an HMAC of the code is stored. A code is usable until it expires, is
+    used, or has absorbed too many wrong guesses; every row also counts towards
+    the per-number hourly sending limit, so rows are kept until they age out."""
+
+    class Channel(models.TextChoices):
+        SMS = "sms", "SMS"
+        WHATSAPP = "whatsapp", "WhatsApp"
+
+    phone_e164 = models.CharField(max_length=16)
+    channel = models.CharField(max_length=10, choices=Channel.choices)
+    code_hash = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    wrong_attempts = models.PositiveSmallIntegerField(default=0)
+    requested_ip = models.GenericIPAddressField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["phone_e164", "created_at"])]
 
 
 # Module-level aliases for drf-spectacular's ENUM_NAME_OVERRIDES.

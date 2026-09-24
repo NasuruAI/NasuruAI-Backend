@@ -48,7 +48,7 @@ class CheckReferralCodeView(APIView):
 
 
 def _first_name(code: ReferralCode) -> str:
-    if code.student_id:
+    if code.student is not None:
         return code.student.user.first_name
     return code.partner_name.split(" ")[0] if code.partner_name else ""
 

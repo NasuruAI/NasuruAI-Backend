@@ -47,12 +47,12 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         rows = (
             DocumentUpload.objects.values("document__student_id")
-            .annotate(objects=Count("id"), bytes=Sum("size_bytes"))
+            .annotate(object_count=Count("id"), bytes=Sum("size_bytes"))
             .order_by("-bytes")
         )
         by_student = {row["document__student_id"]: row for row in rows}
 
-        total_objects = sum(r["objects"] for r in by_student.values())
+        total_objects = sum(r["object_count"] for r in by_student.values())
         total_bytes = sum(r["bytes"] or 0 for r in by_student.values())
 
         self.stdout.write(self.style.MIGRATE_HEADING("Stored documents by student"))
@@ -60,7 +60,7 @@ class Command(BaseCommand):
 
         for student_id, row in list(by_student.items())[: options["limit"]]:
             self.stdout.write(
-                f"{student_prefix(student_id):<48} {row['objects']:>8} {_human(row['bytes']):>10}"
+                f"{student_prefix(student_id):<48} {row['object_count']:>8} {_human(row['bytes']):>10}"
             )
 
         self.stdout.write("")
@@ -82,7 +82,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.MIGRATE_HEADING("Rows whose file is missing"))
         missing = 0
         for upload in DocumentUpload.objects.select_related("document").iterator():
-            if not upload.file:
+            if not upload.file or not upload.file.name:
                 name = "(no file recorded)"
             else:
                 try:

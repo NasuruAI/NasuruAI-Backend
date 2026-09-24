@@ -15,6 +15,8 @@ Idempotent: run it as often as you like. Existing posts are left alone.
 
 from __future__ import annotations
 
+from typing import Any
+
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
@@ -61,7 +63,7 @@ TAGS = [
 ]
 
 
-POSTS = [
+POSTS: list[dict[str, Any]] = [
     {
         "title": "Start with your transcript, not with the applications",
         "category": "documents",
@@ -361,13 +363,13 @@ class Command(BaseCommand):
         # the worst possible place for one. A post that deliberately quotes the
         # claims it warns against carries a written reason - the same escape
         # hatch the composer offers - and is exempt.
-        for post in POSTS:
-            if post.get("style_override_reason"):
+        for draft in POSTS:
+            if draft.get("style_override_reason"):
                 continue
-            review = ai.review_flags(post["body"])
+            review = ai.review_flags(draft["body"])
             if not review.ok:
                 raise CommandError(
-                    f"“{post['title']}” breaks the house style:\n"
+                    f"“{draft['title']}” breaks the house style:\n"
                     + "\n".join(f"  - {flag.why} → {flag.excerpt}" for flag in review.flags)
                 )
 

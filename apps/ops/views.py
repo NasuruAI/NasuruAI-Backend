@@ -30,12 +30,12 @@ class AnyAiStaff(BasePermission):
         return profile is not None and any(getattr(profile, flag, False) for flag in _AI_FLAGS)
 
 
-class _Operate:
+class _Operate(APIView):
     permission_classes = [HasAdminPermission]
     required_admin_permission = "can_operate_ai"
 
 
-class _Support:
+class _Support(APIView):
     permission_classes = [HasAdminPermission]
     required_admin_permission = "can_support_candidates"
 

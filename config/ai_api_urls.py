@@ -48,6 +48,7 @@ staff_router.register(
 )
 staff_router.register("intakes", catalogue_views.StaffIntakeViewSet, basename="staff-intake")
 staff_router.register("scholarships", catalogue_views.StaffScholarshipViewSet, basename="staff-scholarship")
+staff_router.register("handoffs", catalogue_views.StaffHandoffViewSet, basename="staff-handoff")
 staff_router.register(
     "checklist-items", guidance_views.StaffChecklistItemViewSet, basename="staff-checklist-item"
 )
@@ -167,6 +168,15 @@ urlpatterns = [
     path("me/subscription/checkout/", billing_views.CheckoutView.as_view(), name="me-subscription-checkout"),
     path("me/subscription/cancel/", billing_views.CancelView.as_view(), name="me-subscription-cancel"),
     # Verified jobs (M2-3, M2-4, M2-5).
+    path("handoff/disclosure/", catalogue_views.HandoffDisclosureView.as_view(), name="handoff-disclosure"),
+    path("me/handoffs/", catalogue_views.HandoffListView.as_view(), name="me-handoffs"),
+    path(
+        "me/handoffs/<uuid:handoff_id>/withdraw/",
+        catalogue_views.HandoffWithdrawView.as_view(),
+        name="me-handoff-withdraw",
+    ),
+    path("me/job-alerts/", job_views.JobAlertSettingsView.as_view(), name="me-job-alerts"),
+    path("me/job-alerts/sent/", job_views.JobAlertHistoryView.as_view(), name="me-job-alerts-sent"),
     path("jobs/", job_views.JobListView.as_view(), name="jobs"),
     path("jobs/<uuid:job_id>/", job_views.JobDetailView.as_view(), name="job"),
     path("jobs/<uuid:job_id>/save/", job_views.SaveJobView.as_view(), name="job-save"),
@@ -219,6 +229,10 @@ urlpatterns = [
     ),
     path("me/arrival/<uuid:item_id>/", guidance_views.ArrivalItemView.as_view(), name="me-arrival-item"),
     # The application board (M5-4, M5-5, M4-6).
+    path("me/inbox/", tracking_views.InboxView.as_view(), name="me-inbox"),
+    path("me/inbox/connect/", tracking_views.InboxConnectView.as_view(), name="me-inbox-connect"),
+    path("me/inbox/callback/", tracking_views.InboxCallbackView.as_view(), name="me-inbox-callback"),
+    path("me/inbox/sync/", tracking_views.InboxSyncView.as_view(), name="me-inbox-sync"),
     path("me/applications/", tracking_views.BoardView.as_view(), name="me-applications"),
     path("me/applications/<uuid:card_id>/", tracking_views.CardView.as_view(), name="me-application"),
     path(

@@ -69,7 +69,7 @@ def _due_date_for(item: RequirementItem, application: Application):
     if item.due_offset_days is None:
         return None
     anchor = application.target_submission_date or (
-        application.programme.application_deadline if application.programme_id else None
+        application.programme.application_deadline if application.programme is not None else None
     )
     return anchor + timedelta(days=item.due_offset_days) if anchor else None
 
@@ -214,11 +214,11 @@ def resync_checklist(
     # Items whose source requirement was deleted outright. They still matter:
     # a student may have already satisfied one, and it must not silently vanish.
     orphans: dict[str, ChecklistItemInstance] = {}
-    for item in checklist.items.all():
-        if item.source_requirement_item_id:
-            live_items[item.source_requirement_item_id] = item
+    for line in checklist.items.all():
+        if line.source_requirement_item_id:
+            live_items[line.source_requirement_item_id] = line
         else:
-            orphans[item.label] = item
+            orphans[line.label] = line
 
     new_items = list(requirement_set.items.filter(is_active=True).select_related("category"))
     new_ids = {item.pk for item in new_items}

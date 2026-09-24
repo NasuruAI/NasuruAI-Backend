@@ -148,7 +148,7 @@ def _header(candidate) -> dict:
         if p
     )
     return {
-        "name": f"{user.first_name} {user.last_name}".strip() or user.email.split("@")[0],
+        "name": f"{user.first_name} {user.last_name}".strip() or user.get_short_name(),
         "contact": [
             part for part in [user.email, user.phone or getattr(student, "whatsapp", ""), location] if part
         ],

@@ -17,7 +17,7 @@ class GuideAnswerSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = GuideAnswer
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "route",
             "question",
@@ -33,14 +33,24 @@ class GuideAnswerSerializer(serializers.ModelSerializer):
 class GuideChecklistItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = ChecklistItem
-        fields = ("id", "route", "key", "title", "detail", "document_kind", "rule_key", "order", *_SOURCED)
+        fields: tuple[str, ...] = (
+            "id",
+            "route",
+            "key",
+            "title",
+            "detail",
+            "document_kind",
+            "rule_key",
+            "order",
+            *_SOURCED,
+        )
         read_only_fields = ("verified_at", "recheck_after")
 
 
 class GuidePortalFeeSerializer(serializers.ModelSerializer):
     class Meta:
         model = PortalFee
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "portal",
             "country",
@@ -59,7 +69,7 @@ class GuidePortalFeeSerializer(serializers.ModelSerializer):
 class GuideCredentialGuideSerializer(serializers.ModelSerializer):
     class Meta:
         model = CredentialGuide
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "institution",
             "steps",
@@ -84,7 +94,7 @@ class GuideCredentialGuideSerializer(serializers.ModelSerializer):
 class GuideCredentialRequestSerializer(serializers.ModelSerializer):
     class Meta:
         model = CredentialRequest
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "guide",
             "institution",
@@ -108,7 +118,7 @@ class GuideCredentialUpdateSerializer(serializers.Serializer):
 class GuideArrivalItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = ArrivalItem
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "country",
             "city",

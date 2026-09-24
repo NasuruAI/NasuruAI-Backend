@@ -14,7 +14,7 @@ class DocumentUploadSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = DocumentUpload
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "version",
             "original_filename",
@@ -46,7 +46,7 @@ class StudentDocumentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = StudentDocument
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "title",
             "shareable_key",
@@ -69,7 +69,7 @@ class ChecklistItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ChecklistItemInstance
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "label",
             "description",
@@ -105,7 +105,7 @@ class ChecklistSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ChecklistInstance
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "progress_basis",
             "percent_complete",
@@ -128,7 +128,7 @@ class ChecklistSerializer(serializers.ModelSerializer):
 class ChecklistSummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = ChecklistInstance
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "percent_complete",
             "percent_uploaded",
@@ -147,7 +147,7 @@ class ApplicationSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Application
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "student",
             "school",
@@ -182,7 +182,12 @@ class StaffApplicationSerializer(ApplicationSerializer):
     student_name = serializers.CharField(source="student.user.get_full_name", read_only=True)
 
     class Meta(ApplicationSerializer.Meta):
-        fields = (*ApplicationSerializer.Meta.fields, "student_email", "student_name", "counsellor_notes")
+        fields: tuple[str, ...] = (
+            *ApplicationSerializer.Meta.fields,
+            "student_email",
+            "student_name",
+            "counsellor_notes",
+        )
 
 
 class UploadDocumentSerializer(serializers.Serializer):
@@ -196,7 +201,7 @@ class UploadDocumentSerializer(serializers.Serializer):
     file = serializers.FileField(required=False)
     document_id = serializers.UUIDField(required=False)
     title = serializers.CharField(max_length=200, required=False, allow_blank=True)
-    data = serializers.DictField(required=False)
+    data = serializers.DictField(required=False)  # type: ignore[assignment]  # an API field named 'data'
 
     def validate(self, attrs):
         if not attrs.get("file") and not attrs.get("document_id"):

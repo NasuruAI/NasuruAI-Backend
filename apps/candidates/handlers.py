@@ -28,7 +28,9 @@ def extract_document(ctx):
             content = services.read_document(
                 document.candidate, document, action=DocumentAccess.Action.EXTRACT
             )
-        extracted = ctx.step("extract", lambda: extraction.extract(document, content).model_dump(mode="json"))
+        extracted = ctx.step(
+            "extract", lambda: extraction.extract(document, content or b"").model_dump(mode="json")
+        )
     except LlmPermanentError as exc:
         reason = f"We couldn't read this document ({exc.code})."
         ctx.step("failed", lambda: services.mark_extraction_failed(document.pk, reason))

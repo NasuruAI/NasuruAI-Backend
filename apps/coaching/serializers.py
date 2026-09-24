@@ -14,7 +14,7 @@ class CoachingStartSerializer(serializers.Serializer):
 class CoachingAttemptSerializer(serializers.ModelSerializer):
     class Meta:
         model = Attempt
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "index",
             "number",
@@ -36,7 +36,7 @@ class CoachingSessionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Session
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "kind",
             "kind_label",
@@ -63,7 +63,7 @@ class CoachingAnswerSerializer(serializers.Serializer):
 class CoachingQuestionSetSerializer(serializers.ModelSerializer):
     class Meta:
         model = QuestionSet
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "kind",
             "country",

@@ -11,7 +11,7 @@ class FormFieldSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = FormField
-        fields = (
+        fields: tuple[str, ...] = (
             "key",
             "label",
             "help_text",
@@ -32,7 +32,7 @@ class AnswerSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Answer
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "field",
             "kind",
@@ -60,7 +60,7 @@ class AnswerPackSummarySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AnswerPack
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "job",
             "job_title",
@@ -82,7 +82,7 @@ class AnswerPackSerializer(AnswerPackSummarySerializer):
     sections = serializers.SerializerMethodField()
 
     class Meta(AnswerPackSummarySerializer.Meta):
-        fields = (*AnswerPackSummarySerializer.Meta.fields, "form", "counts", "sections")
+        fields: tuple[str, ...] = (*AnswerPackSummarySerializer.Meta.fields, "form", "counts", "sections")
 
     def _answers(self, obj):
         if not hasattr(obj, "_ordered_answers"):
@@ -133,7 +133,7 @@ class GeneratedDocumentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = GeneratedDocument
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "kind",
             "kind_label",
@@ -181,7 +181,7 @@ class ExtensionTokenSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ExtensionToken
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "prefix",
             "device_label",
@@ -200,16 +200,17 @@ class PairRequestSerializer(serializers.Serializer):
 
 class PageFieldSerializer(serializers.Serializer):
     key = serializers.CharField(max_length=200)
-    label = serializers.CharField(max_length=1000, allow_blank=True)
+    label = serializers.CharField(max_length=1000, allow_blank=True)  # type: ignore[assignment]  # an API field named 'label'
     type = serializers.CharField(max_length=20, default="text")
     options = serializers.ListField(
         child=serializers.DictField(), required=False, default=list, max_length=500
     )
-    required = serializers.BooleanField(required=False, default=False)
+    required = serializers.BooleanField(required=False, default=False)  # type: ignore[assignment]  # an API field named 'required'
     max_length = serializers.IntegerField(required=False, allow_null=True, min_value=1)
     autocomplete = serializers.CharField(required=False, allow_blank=True, max_length=80, default="")
 
 
 class MatchRequestSerializer(serializers.Serializer):
     url = serializers.URLField(max_length=2000)
-    fields = PageFieldSerializer(many=True, max_length=200)
+    # An API field named 'fields'; max_length goes to the ListSerializer many=True builds.
+    fields = PageFieldSerializer(many=True, max_length=200)  # type: ignore[assignment, call-arg]

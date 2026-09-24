@@ -66,7 +66,7 @@ def store_postings(feed_id, postings: list[Posting], dropped: int = 0, duration_
                 )
                 created.append(row.pk)
                 continue
-            changes = {"last_seen_at": now}
+            changes: dict[str, object] = {"last_seen_at": now}
             if row.closed_at is not None or row.content_hash != digest:
                 changes.update(_fields(posting), content_hash=digest, closed_at=None)
                 updated.append(row.pk)

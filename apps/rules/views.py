@@ -35,7 +35,12 @@ from .serializers import (
 )
 
 Status = EligibilityResult.Status
-BEST_ORDER = {Status.ELIGIBLE: 0, Status.ELIGIBLE_IF: 1, Status.NOT_ELIGIBLE: 2, Status.BLOCKED: 3}
+BEST_ORDER: dict[object, int] = {
+    Status.ELIGIBLE: 0,
+    Status.ELIGIBLE_IF: 1,
+    Status.NOT_ELIGIBLE: 2,
+    Status.BLOCKED: 3,
+}
 
 
 def _fresh_results(candidate):
@@ -163,7 +168,7 @@ class RouteDetailView(APIView):
 # --- Staff: the rule editor ------------------------------------------------------------
 
 
-class _Research:
+class _Research(APIView):
     permission_classes = [ResearchPermission]
     required_admin_permission = "can_research"
 

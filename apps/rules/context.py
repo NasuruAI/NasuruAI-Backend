@@ -76,7 +76,7 @@ def _best_scores(test_scores: list[dict]) -> dict[str, float]:
 
 def _language_rank(languages: list[dict], name: str) -> int | None:
     ranks = [
-        CEFR_RANK.get(language.get("level"), 0)
+        CEFR_RANK.get(str(language.get("level") or ""), 0)
         for language in languages
         if (language.get("language") or "").strip().lower() == name
     ]

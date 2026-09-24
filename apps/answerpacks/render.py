@@ -11,6 +11,7 @@ import io
 from xml.sax.saxutils import escape
 
 from docx import Document
+from docx.document import Document as DocxDocument
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.shared import Cm, Pt, RGBColor
 from reportlab.lib import colors
@@ -189,7 +190,7 @@ def letter_pdf(content: dict, paper: str) -> tuple[bytes, int]:
 # ---------------------------------------------------------------------------
 
 
-def _docx_base(paper: str) -> Document:
+def _docx_base(paper: str) -> DocxDocument:
     document = Document()
     section = document.sections[0]
     if paper == "A4":

@@ -1,3 +1,5 @@
+from typing import cast
+
 from rest_framework import serializers
 
 from . import logic as rule_logic
@@ -7,7 +9,15 @@ from .models import EligibilityChange, EligibilityResult, NationalityGate, Route
 class RouteSummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = Route
-        fields = ("id", "code", "country", "name", "family", "leads_to_pr", "typical_months_to_arrival")
+        fields: tuple[str, ...] = (
+            "id",
+            "code",
+            "country",
+            "name",
+            "family",
+            "leads_to_pr",
+            "typical_months_to_arrival",
+        )
 
 
 class GapSerializer(serializers.Serializer):
@@ -23,12 +33,17 @@ class EligibilityResultSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = EligibilityResult
-        fields = ("route", "status", "gaps", "reasons", "uses_stale_rules", "computed_at")
+        fields: tuple[str, ...] = ("route", "status", "gaps", "reasons", "uses_stale_rules", "computed_at")
 
 
 class EligibilityDetailSerializer(EligibilityResultSerializer):
     class Meta(EligibilityResultSerializer.Meta):
-        fields = (*EligibilityResultSerializer.Meta.fields, "trace", "profile_version", "ruleset_version")
+        fields: tuple[str, ...] = (
+            *EligibilityResultSerializer.Meta.fields,
+            "trace",
+            "profile_version",
+            "ruleset_version",
+        )
 
 
 class EligibilityListSerializer(serializers.Serializer):
@@ -51,7 +66,7 @@ class EligibilityChangeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = EligibilityChange
-        fields = ("id", "route", "from_status", "to_status", "cause", "created_at")
+        fields: tuple[str, ...] = ("id", "route", "from_status", "to_status", "cause", "created_at")
 
 
 class RuleProvenanceMixin(serializers.Serializer):
@@ -63,7 +78,7 @@ class RuleProvenanceMixin(serializers.Serializer):
 class PublicRuleSerializer(RuleProvenanceMixin, serializers.ModelSerializer):
     class Meta:
         model = RuleVersion
-        fields = (
+        fields: tuple[str, ...] = (
             "key",
             "group",
             "description",
@@ -81,7 +96,7 @@ class PublicRuleSerializer(RuleProvenanceMixin, serializers.ModelSerializer):
 class PublicGateSerializer(RuleProvenanceMixin, serializers.ModelSerializer):
     class Meta:
         model = NationalityGate
-        fields = (
+        fields: tuple[str, ...] = (
             "nationality",
             "effect",
             "note",
@@ -100,7 +115,7 @@ class RouteDetailSerializer(RouteSummarySerializer):
     leads_to = RouteSummarySerializer(many=True)
 
     class Meta(RouteSummarySerializer.Meta):
-        fields = (
+        fields: tuple[str, ...] = (
             *RouteSummarySerializer.Meta.fields,
             "summary",
             "requirements",
@@ -109,10 +124,10 @@ class RouteDetailSerializer(RouteSummarySerializer):
         )
 
     def get_requirements(self, obj) -> list[dict]:
-        return PublicRuleSerializer(self.context["rules"], many=True).data
+        return cast("list[dict]", PublicRuleSerializer(self.context["rules"], many=True).data)
 
     def get_nationality_gates(self, obj) -> list[dict]:
-        return PublicGateSerializer(self.context["gates"], many=True).data
+        return cast("list[dict]", PublicGateSerializer(self.context["gates"], many=True).data)
 
 
 # --- Staff -----------------------------------------------------------------------
@@ -121,7 +136,7 @@ class RouteDetailSerializer(RouteSummarySerializer):
 class StaffRouteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Route
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "code",
             "country",
@@ -146,7 +161,7 @@ class RuleVersionSerializer(RuleProvenanceMixin, serializers.ModelSerializer):
 
     class Meta:
         model = RuleVersion
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "route",
             "key",
@@ -212,7 +227,7 @@ class RejectSerializer(serializers.Serializer):
 class StaffGateSerializer(RuleProvenanceMixin, serializers.ModelSerializer):
     class Meta:
         model = NationalityGate
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "route",
             "nationality",

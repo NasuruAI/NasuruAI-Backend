@@ -11,6 +11,7 @@
 from django.db import models
 from django.db.models import Q
 
+from apps.core.encryption import EncryptedTextField
 from apps.core.models import BaseModel
 
 
@@ -143,3 +144,51 @@ class Suggestion(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.application_id} → {self.proposed_state} ({self.status})"
+
+
+class InboxConnection(BaseModel):
+    """A read-only link to the candidate's mailbox (US-504, M5-6).
+
+    Only ``gmail.readonly`` is ever accepted: a grant with any broader scope is
+    revoked and refused at connect time. The refresh token is encrypted at rest.
+    Classified emails become board *suggestions*; nothing moves a card on its own."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "Connected"
+        REVOKED = "revoked", "Access withdrawn at Google"
+        ERROR = "error", "Failing"
+
+    candidate = models.OneToOneField(
+        "candidates.Candidate", on_delete=models.CASCADE, related_name="inbox_connection"
+    )
+    provider = models.CharField(max_length=20, default="gmail")
+    email_address = models.EmailField()
+    refresh_token = EncryptedTextField()
+    scopes = models.JSONField(default=list)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=300, blank=True)
+
+    def __str__(self) -> str:
+        return f"Inbox of {self.candidate_id} ({self.status})"
+
+
+class InboxMessage(models.Model):
+    """A message already looked at, so it is classified once. Holds the
+    provider's id and what it was taken for, never its content."""
+
+    connection = models.ForeignKey(InboxConnection, on_delete=models.CASCADE, related_name="messages")
+    message_id = models.CharField(max_length=100)
+    classified_as = models.CharField(max_length=14, blank=True)
+    suggestion = models.ForeignKey(
+        Suggestion, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    seen_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["connection", "message_id"], name="one_look_per_message")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.message_id} ({self.classified_as or 'nothing'})"

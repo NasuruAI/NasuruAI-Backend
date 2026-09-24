@@ -12,7 +12,7 @@ against the thing it replaces.
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.accounts.models import StudentProfile
@@ -490,7 +490,10 @@ class Command(BaseCommand):
             slug="student-intake", status=FormDefinition.Status.PUBLISHED
         ).exists():
             self.stdout.write("  intake form: already published — left alone")
-            return FormDefinition.live("student-intake")
+            live = FormDefinition.live("student-intake")
+            if live is None:
+                raise CommandError("The published intake form disappeared mid-seed.")
+            return live
 
         form = FormDefinition.objects.create(
             slug="student-intake",

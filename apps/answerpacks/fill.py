@@ -9,6 +9,7 @@ question is never answered "No" on the candidate's behalf.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from apps.candidates.models import DESTINATIONS, ProfileFact
@@ -19,10 +20,18 @@ from .models import Answer, FormField
 C = FormField.Category
 K = Answer.Kind
 
-_LEVEL_ORDER = ["secondary", "vocational", "other", "diploma", "bachelor", "master", "doctorate"]
-_CEFR = {"A1": 1, "A2": 2, "B1": 3, "B2": 4, "C1": 5, "C2": 6, "native": 7}
+_LEVEL_ORDER: list[str | None] = [
+    "secondary",
+    "vocational",
+    "other",
+    "diploma",
+    "bachelor",
+    "master",
+    "doctorate",
+]
+_CEFR: dict[str | None, int] = {"A1": 1, "A2": 2, "B1": 3, "B2": 4, "C1": 5, "C2": 6, "native": 7}
 
-GUIDANCE = {
+GUIDANCE: dict[str, str] = {
     C.SPONSORSHIP: (
         "Answer truthfully. If you will need a visa to work in {country}, answer that you need sponsorship. "
         "Employers who sponsor expect this question, and a wrong answer can cost you the offer or the visa later."
@@ -248,7 +257,7 @@ def answer(item: FormField, profile: Profile) -> dict | None:
             K.UPLOAD,
             guidance=f"Upload your {what}. We can make one in this country's format from your profile.",
         )
-    handlers = {
+    handlers: dict[str, Callable] = {
         C.PERSONAL: _personal,
         C.CONTACT: _contact,
         C.WORK_HISTORY: _work,

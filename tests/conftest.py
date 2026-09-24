@@ -82,13 +82,28 @@ def access_fee():
     return Pricing.load()
 
 
+@pytest.fixture(autouse=True)
+def throttle_rates_follow_settings(monkeypatch):
+    """Give every test the configured throttle rates.
+
+    DRF copies the rates onto ``SimpleRateThrottle.THROTTLE_RATES`` once, when
+    the module is first imported. If that import happened inside a test that
+    had changed the rates, the changed rates stuck for the rest of the session,
+    so rate-limit tests passed or failed depending on test order."""
+    from rest_framework.settings import api_settings
+    from rest_framework.throttling import SimpleRateThrottle
+
+    monkeypatch.setattr(SimpleRateThrottle, "THROTTLE_RATES", dict(api_settings.DEFAULT_THROTTLE_RATES))
+
+
 @pytest.fixture
-def no_throttling(settings):
+def no_throttling(settings, monkeypatch):
     """For tests about something other than rate limiting."""
-    settings.REST_FRAMEWORK = {
-        **settings.REST_FRAMEWORK,
-        "DEFAULT_THROTTLE_RATES": dict.fromkeys(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]),
-    }
+    from rest_framework.throttling import SimpleRateThrottle
+
+    rates = dict.fromkeys(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"])
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "DEFAULT_THROTTLE_RATES": rates}
+    monkeypatch.setattr(SimpleRateThrottle, "THROTTLE_RATES", rates)
     return settings
 
 

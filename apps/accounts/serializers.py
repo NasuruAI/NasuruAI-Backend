@@ -6,10 +6,8 @@ from rest_framework import serializers
 
 from apps.referrals.services import get_or_create_code_for, record_signup, resolve_code
 
+from .consent import CURRENT_PRIVACY_VERSION, CURRENT_TERMS_VERSION
 from .models import AdminProfile, StudentProfile, User
-
-CURRENT_TERMS_VERSION = "1.0"
-CURRENT_PRIVACY_VERSION = "1.0"
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -17,17 +15,19 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "email",
             "first_name",
             "last_name",
             "full_name",
             "phone",
+            "phone_e164",
+            "phone_verified_at",
             "role",
             "email_verified_at",
         )
-        read_only_fields = ("id", "email", "role", "email_verified_at")
+        read_only_fields = ("id", "email", "phone_e164", "phone_verified_at", "role", "email_verified_at")
 
 
 class StudentProfileSerializer(serializers.ModelSerializer):
@@ -37,7 +37,7 @@ class StudentProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = StudentProfile
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "user",
             "date_of_birth",
@@ -64,7 +64,7 @@ class AdminProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AdminProfile
-        fields = ("id", "user", "job_title", *AdminProfile.PERMISSION_FIELDS)
+        fields: tuple[str, ...] = ("id", "user", "job_title", *AdminProfile.PERMISSION_FIELDS)
 
 
 class SignupSerializer(serializers.Serializer):
@@ -196,5 +196,44 @@ class MfaCodeSerializer(serializers.Serializer):
 
 class MfaStatusSerializer(serializers.Serializer):
     enabled = serializers.BooleanField()
-    required = serializers.BooleanField()
+    required = serializers.BooleanField()  # type: ignore[assignment]  # an API field named 'required'
     recovery_codes_remaining = serializers.IntegerField()
+
+
+# ---------------------------------------------------------------------------
+# Phone sign-up and sign-in (US-001)
+# ---------------------------------------------------------------------------
+
+
+class PhoneCodeRequestSerializer(serializers.Serializer):
+    phone = serializers.CharField(max_length=32)
+    channel = serializers.ChoiceField(choices=["sms", "whatsapp"], default="sms")
+
+
+class PhoneCodeSentSerializer(serializers.Serializer):
+    channel = serializers.CharField()
+    expires_at = serializers.DateTimeField()
+    whatsapp_available_at = serializers.DateTimeField(
+        help_text="When the client may offer WhatsApp delivery instead of SMS."
+    )
+
+
+class PhoneVerifySerializer(serializers.Serializer):
+    phone = serializers.CharField(max_length=32)
+    code = serializers.CharField(max_length=6, min_length=6)
+    # Only needed when the number has no account yet; the API answers
+    # `terms_required` and the client asks again with it.
+    accept_terms = serializers.BooleanField(required=False, default=False)
+    first_name = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    last_name = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+
+
+class TokenPairSerializer(serializers.Serializer):
+    access = serializers.CharField()
+    refresh = serializers.CharField()
+
+
+class PhoneAuthResultSerializer(serializers.Serializer):
+    user = UserSerializer()
+    tokens = TokenPairSerializer()
+    created = serializers.BooleanField(help_text="True when this verification created the account.")

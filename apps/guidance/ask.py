@@ -89,7 +89,8 @@ def _prompt(question: str, sources: list[Source]) -> str:
 def verify(answer: Answer, sources: list[Source]) -> tuple[list[Claim], list[str]]:
     """The claims whose quote is really in the page they cite, and why the others failed."""
     texts = {str(s.pk): _normal(s.normalized_text) for s in sources}
-    kept, problems = [], []
+    kept: list = []
+    problems: list[str] = []
     for claim in answer.claims:
         quote = _normal(claim.quote)
         if claim.source_id not in texts:
@@ -106,7 +107,8 @@ def verify(answer: Answer, sources: list[Source]) -> tuple[list[Claim], list[str
 def answer(route, question: str, sources: list[Source]) -> dict:
     """Ask, verify, retry once with the problems, and keep only what verifies."""
     prompt = _prompt(question, sources)
-    kept, problems = [], []
+    kept: list = []
+    problems: list[str] = []
     for attempt in range(2):
         request = (
             prompt

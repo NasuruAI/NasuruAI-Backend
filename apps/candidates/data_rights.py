@@ -29,6 +29,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models, transaction
 from django.utils import timezone
 
+from apps.accounts.models import PhoneOtp
 from apps.core import audit
 from apps.core.models import AuditLog
 from apps.taskq.api import enqueue
@@ -81,7 +82,7 @@ def _fk_to(model, target) -> list[str]:
 def owned_querysets(candidate) -> list[tuple[str, models.QuerySet]]:
     """``(label, queryset)`` for every row owned by the candidate or their user."""
     User = candidate.user.__class__
-    direct: dict[type, models.QuerySet] = {Candidate: Candidate.objects.filter(pk=candidate.pk)}
+    direct: dict[type[models.Model], models.QuerySet] = {Candidate: Candidate.objects.filter(pk=candidate.pk)}
     for model in _models():
         if model is Candidate or model is ErasureRecord:
             continue
@@ -145,7 +146,7 @@ def build_zip(candidate) -> bytes:
             files = _file_fields(model)
             rows = []
             for obj in queryset:
-                row = {}
+                row: dict[str, object] = {}
                 for field in model._meta.concrete_fields:
                     if field.name in SECRET_FIELDS or isinstance(field, models.BinaryField):
                         continue
@@ -270,6 +271,9 @@ def erase(candidate_id, record_id) -> dict:
                     deleted_files += 1
         with transaction.atomic():
             ScamReport.objects.filter(reporter=user).update(reporter=None, details="", anonymous=True)
+            # Sign-in codes are keyed by number, not by account (US-001).
+            if user.phone_e164:
+                PhoneOtp.objects.filter(phone_e164=user.phone_e164).delete()
             # What Nasuru AI put in the agency inbox carries their details too.
             Notification.objects.filter(recipient=user, context__has_key="nasuru_delivery").delete()
             for label, queryset in querysets:

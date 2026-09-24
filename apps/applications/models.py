@@ -363,10 +363,11 @@ class ChecklistItemInstance(BaseModel):
         self.save(update_fields=fields)
         self.checklist.recalculate()
 
-        action = {
+        actions: dict[str, str] = {
             self.Status.VERIFIED: "document_verify",
             self.Status.REJECTED: "document_reject",
-        }.get(status, "update")
+        }
+        action = actions.get(status, "update")
         audit.record(
             action,
             target=self,

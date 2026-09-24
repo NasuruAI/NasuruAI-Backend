@@ -13,6 +13,7 @@ Idempotent: re-running updates the seeded rows by (route, key).
 """
 
 from datetime import UTC, date, datetime
+from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -30,7 +31,7 @@ OFFER_FROM_SPONSOR = {"==": [{"var": "offer.sponsor_licensed"}, True]}
 OFFER_EXISTS = {"==": [{"var": "offer.exists"}, True]}
 SALARY_AT_LEAST_VALUE = {">=": [{"var": "offer.salary"}, {"var": "$value"}]}
 
-ROUTES = [
+ROUTES: list[dict[str, Any]] = [
     {
         "code": "gb-skilled-worker",
         "country": "GB",

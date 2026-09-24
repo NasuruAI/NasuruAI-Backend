@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 # --------------------------------------------------------------------------
 # Checkout
 # --------------------------------------------------------------------------
-def available_gateways(currency: str = None) -> list[PaymentGatewayConfig]:
+def available_gateways(currency: str | None = None) -> list[PaymentGatewayConfig]:
     """What the checkout screen may offer right now (plan §5.1)."""
     return list(PaymentGatewayConfig.active_for(currency or settings.DEFAULT_CURRENCY))
 
@@ -41,12 +41,12 @@ def initiate_payment(
     *,
     student,
     purpose: str = Payment.Purpose.ACCESS_FEE,
-    gateway: str = None,
-    amount: Decimal = None,
-    currency: str = None,
+    gateway: str | None = None,
+    amount: Decimal | None = None,
+    currency: str | None = None,
     application=None,
-    callback_url: str = None,
-    ip_address: str = None,
+    callback_url: str | None = None,
+    ip_address: str | None = None,
 ) -> tuple[Payment, str]:
     """Create a pending Payment and hand back the gateway's checkout URL.
 
@@ -142,7 +142,7 @@ def initiate_payment(
 # --------------------------------------------------------------------------
 # Webhook intake
 # --------------------------------------------------------------------------
-def log_webhook(*, gateway: str, body: bytes, headers: dict, source_ip: str = None) -> WebhookEvent:
+def log_webhook(*, gateway: str, body: bytes, headers: dict, source_ip: str | None = None) -> WebhookEvent:
     """Step 1 of §5.2: persist the raw payload *before* doing anything with it.
 
     Returns the existing row on a redelivery rather than raising, so duplicate
@@ -331,6 +331,8 @@ def grant_platform_access(payment: Payment) -> None:
     """Unlock the student dashboard — only ever called from a confirmed payment."""
     from apps.accounts.models import StudentProfile
 
+    if payment.student_id is None:
+        return  # not a student's payment: there is no dashboard to unlock
     student = StudentProfile.objects.select_for_update().get(pk=payment.student_id)
     if student.has_platform_access:
         return

@@ -242,7 +242,7 @@ class ExtensionPairView(APIView):
         )
 
 
-class _ExtensionOnly:
+class _ExtensionOnly(APIView):
     """Accepts only an extension token, and only with the view's scope."""
 
     authentication_classes = [extension.ExtensionTokenAuthentication]

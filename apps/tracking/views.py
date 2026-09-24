@@ -11,12 +11,16 @@ from apps.catalogue.models import Intake, Programme
 from apps.core.idempotency import idempotent
 from apps.jobs.models import Job
 
-from . import services
-from .models import Application, State, Suggestion
+from . import inbox, services
+from .models import Application, InboxConnection, State, Suggestion
 from .serializers import (
     CardDetailSerializer,
     CardSerializer,
     CreateCardSerializer,
+    InboxAuthorizationSerializer,
+    InboxCallbackSerializer,
+    InboxConnectionSerializer,
+    InboxSyncResultSerializer,
     MoveSerializer,
     NotesSerializer,
 )
@@ -43,7 +47,7 @@ class BoardView(APIView):
         cards = Application.objects.filter(candidate=_candidate(request), archived=False).select_related(
             "intake"
         )
-        columns = {state: [] for state in State.values}
+        columns: dict[str, list] = {state: [] for state in State.values}
         for card in cards:
             columns[card.state].append(CardSerializer(card).data)
         return Response(
@@ -144,3 +148,72 @@ class SuggestionView(APIView):
         except services.TrackingError as exc:
             return _error(exc)
         return Response(CardSerializer(card).data)
+
+
+# ---------------------------------------------------------------------------
+# Inbox connection (US-504)
+# ---------------------------------------------------------------------------
+
+
+def _inbox_error(error: inbox.InboxError) -> Response:
+    code = (
+        status.HTTP_503_SERVICE_UNAVAILABLE if error.code == "not_configured" else status.HTTP_400_BAD_REQUEST
+    )
+    return Response({"detail": str(error), "code": error.code}, status=code)
+
+
+class InboxView(APIView):
+    """The read-only mailbox link. Emails only ever become suggestions."""
+
+    @extend_schema(operation_id="ai_inbox_get", responses={200: InboxConnectionSerializer})
+    def get(self, request):
+        candidate = candidate_services.get_or_create_candidate(request.user)
+        connection = InboxConnection.objects.filter(candidate=candidate).first()
+        if connection is None:
+            return Response({"detail": "No inbox connected.", "code": "not_connected"}, status=404)
+        return Response(InboxConnectionSerializer(connection).data)
+
+    @extend_schema(operation_id="ai_inbox_disconnect", responses={204: None})
+    def delete(self, request):
+        candidate = candidate_services.get_or_create_candidate(request.user)
+        inbox.disconnect(candidate)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class InboxConnectView(APIView):
+    @extend_schema(
+        operation_id="ai_inbox_connect", request=None, responses={200: InboxAuthorizationSerializer}
+    )
+    def post(self, request):
+        try:
+            url = inbox.authorization_url(request.user)
+        except inbox.InboxError as error:
+            return _inbox_error(error)
+        return Response({"authorization_url": url})
+
+
+class InboxCallbackView(APIView):
+    @extend_schema(
+        operation_id="ai_inbox_callback",
+        request=InboxCallbackSerializer,
+        responses={201: InboxConnectionSerializer},
+    )
+    def post(self, request):
+        serializer = InboxCallbackSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        candidate = candidate_services.get_or_create_candidate(request.user)
+        try:
+            connection = inbox.connect(candidate, **serializer.validated_data)
+        except inbox.InboxError as error:
+            return _inbox_error(error)
+        return Response(InboxConnectionSerializer(connection).data, status=status.HTTP_201_CREATED)
+
+
+class InboxSyncView(APIView):
+    throttle_scope = "inbox_sync"
+
+    @extend_schema(operation_id="ai_inbox_sync", request=None, responses={200: InboxSyncResultSerializer})
+    def post(self, request):
+        candidate = candidate_services.get_or_create_candidate(request.user)
+        connection = get_object_or_404(InboxConnection, candidate=candidate)
+        return Response({"suggestions": inbox.sync(connection)})

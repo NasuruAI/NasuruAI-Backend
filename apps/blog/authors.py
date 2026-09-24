@@ -86,7 +86,7 @@ class AuthorProfile(BaseModel):
 
     def save(self, *args, **kwargs):
         if not self.display_name:
-            self.display_name = self.user.get_full_name() or self.user.email.split("@")[0]
+            self.display_name = self.user.get_full_name() or self.user.get_short_name()
         if not self.slug:
             base = slugify(self.display_name)[:130] or "author"
             candidate, suffix = base, 2

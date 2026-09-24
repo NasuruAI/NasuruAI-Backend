@@ -1,4 +1,6 @@
+from django.db import transaction
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from drf_spectacular.utils import OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.decorators import action
@@ -9,7 +11,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from apps.core import audit
 
-from . import mfa
+from . import mfa, phone_auth
 from .models import EmailVerificationToken, StudentProfile, User
 from .permissions import HasAdminPermission
 from .serializers import (
@@ -20,6 +22,10 @@ from .serializers import (
     PasswordChangeSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
+    PhoneAuthResultSerializer,
+    PhoneCodeRequestSerializer,
+    PhoneCodeSentSerializer,
+    PhoneVerifySerializer,
     SignupSerializer,
     StudentProfileSerializer,
     UserSerializer,
@@ -45,7 +51,7 @@ class SignupView(APIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         send_verification_email(user)
-        audit.record("create", target=user, actor=user, target_label=f"Signup: {user.email}")
+        audit.record("create", target=user, actor=user, target_label=f"Signup: {user.identifier}")
         return Response(
             {"user": UserSerializer(user).data, "tokens": issue_jwt(user)},
             status=status.HTTP_201_CREATED,
@@ -183,6 +189,95 @@ class PasswordChangeView(APIView):
         request.user.save(update_fields=["password"])
         audit.record("update", target=request.user, actor=request.user, target_label="Password changed")
         return Response({"detail": "Password updated."})
+
+
+# ---------------------------------------------------------------------------
+# Phone sign-up and sign-in (US-001)
+# ---------------------------------------------------------------------------
+
+_PHONE_ERROR_STATUS = {
+    "too_many_codes": status.HTTP_429_TOO_MANY_REQUESTS,
+    "whatsapp_not_yet": status.HTTP_429_TOO_MANY_REQUESTS,
+    "delivery_failed": status.HTTP_503_SERVICE_UNAVAILABLE,
+    "account_inactive": status.HTTP_403_FORBIDDEN,
+}
+
+
+def _phone_error(error: phone_auth.PhoneAuthError) -> Response:
+    body = {"detail": str(error), "code": error.code}
+    headers = {}
+    if error.retry_at is not None:
+        body["retry_at"] = error.retry_at.isoformat()
+        wait = max(1, int((error.retry_at - timezone.now()).total_seconds()))
+        headers["Retry-After"] = str(wait)
+    return Response(
+        body, status=_PHONE_ERROR_STATUS.get(error.code, status.HTTP_400_BAD_REQUEST), headers=headers
+    )
+
+
+# Not inside the request transaction: the code row must be committed before the
+# SMS leaves, and a wrong guess must stay counted although the request fails.
+@method_decorator(transaction.non_atomic_requests, name="dispatch")
+class PhoneCodeRequestView(APIView):
+    """Send a sign-in code by SMS, or by WhatsApp once the SMS has had a minute.
+    The same call signs up a new number and signs in an existing one."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_scope = "phone_otp"
+
+    @extend_schema(request=PhoneCodeRequestSerializer, responses={200: PhoneCodeSentSerializer})
+    def post(self, request):
+        serializer = PhoneCodeRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            sent = phone_auth.request_code(
+                serializer.validated_data["phone"],
+                channel=serializer.validated_data["channel"],
+                ip=_client_ip(request),
+            )
+        except phone_auth.PhoneAuthError as error:
+            return _phone_error(error)
+        return Response(PhoneCodeSentSerializer(sent).data)
+
+
+@method_decorator(transaction.non_atomic_requests, name="dispatch")
+class PhoneCodeVerifyView(APIView):
+    """Check the code. Signs in the number's account, or creates it once the
+    terms are accepted (`terms_required` asks for them)."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_scope = "phone_verify"
+
+    @extend_schema(request=PhoneVerifySerializer, responses={200: PhoneAuthResultSerializer})
+    def post(self, request):
+        serializer = PhoneVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            result = phone_auth.verify_code(
+                data["phone"],
+                data["code"],
+                accept_terms=data["accept_terms"],
+                first_name=data["first_name"],
+                last_name=data["last_name"],
+            )
+        except phone_auth.PhoneAuthError as error:
+            return _phone_error(error)
+        user = result.user
+        User.objects.filter(pk=user.pk).update(last_login_ip=_client_ip(request))
+        audit.record(
+            "create" if result.created else "login",
+            target=user,
+            actor=user,
+            target_label=f"Phone {'signup' if result.created else 'login'}: {user.identifier}",
+        )
+        payload = {"user": user, "tokens": issue_jwt(user), "created": result.created}
+        return Response(
+            PhoneAuthResultSerializer(payload).data,
+            status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK,
+        )
 
 
 class MeView(APIView):

@@ -31,7 +31,7 @@ from apps.sources import fx
 from . import grades
 from .models import Intake, Programme, Requirement, Scholarship
 
-LEVEL_RANK = {
+LEVEL_RANK: dict[str | None, int] = {
     "secondary": 1,
     "vocational": 2,
     "other": 2,
@@ -242,7 +242,9 @@ def study_route(country: str) -> Route | None:
 
 def cost(programme: Programme, route_costs: list[RouteCost], scholarships: list[Scholarship]) -> dict:
     months, years = programme.duration_months, _years(programme.duration_months)
-    lines, proof, missing = [], [], []
+    lines: list[dict] = []
+    proof: list[dict] = []
+    missing: list[str] = []
     if programme.tuition_amount is None:
         missing.append("tuition")
     else:

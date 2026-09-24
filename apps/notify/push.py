@@ -17,7 +17,7 @@ import threading
 import time
 
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from django.conf import settings
 
 from apps.notifications.providers import ChannelNotConfigured
@@ -62,6 +62,10 @@ def _assertion(account: dict) -> str:
     claims = {"iss": account["client_email"], "scope": SCOPE, "aud": TOKEN_URL, "iat": now, "exp": now + 3600}
     signing_input = f"{_b64(json.dumps(header).encode())}.{_b64(json.dumps(claims).encode())}".encode()
     key = serialization.load_pem_private_key(account["private_key"].encode(), password=None)
+    if not isinstance(key, rsa.RSAPrivateKey):
+        # RS256 needs an RSA key; Google service-account keys always are. Anything
+        # else is a misconfiguration, reported as one rather than a crash in sign().
+        raise ChannelNotConfigured("FCM_SERVICE_ACCOUNT_JSON does not hold an RSA private key.")
     signature = key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
     return f"{signing_input.decode()}.{_b64(signature)}"
 

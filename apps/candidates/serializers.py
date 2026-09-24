@@ -21,7 +21,7 @@ from .models import (
 class CandidateDocumentSerializer(serializers.ModelSerializer):
     class Meta:
         model = CandidateDocument
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "kind",
             "original_filename",
@@ -44,7 +44,7 @@ class CandidateDocumentUploadSerializer(serializers.Serializer):
 
 
 class DocumentDetailsSerializer(serializers.Serializer):
-    label = serializers.CharField(required=False, allow_blank=True, max_length=120)
+    label = serializers.CharField(required=False, allow_blank=True, max_length=120)  # type: ignore[assignment]  # an API field named 'label'
     issued_on = serializers.DateField(required=False, allow_null=True)
     expires_on = serializers.DateField(required=False, allow_null=True)
 
@@ -52,7 +52,7 @@ class DocumentDetailsSerializer(serializers.Serializer):
 class DocumentAccessSerializer(serializers.ModelSerializer):
     class Meta:
         model = DocumentAccess
-        fields = ("document_id", "document_kind", "action", "actor_label", "created_at")
+        fields: tuple[str, ...] = ("document_id", "document_kind", "action", "actor_label", "created_at")
 
 
 class UploadSessionCreateSerializer(serializers.Serializer):
@@ -68,7 +68,7 @@ class UploadSessionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = UploadSession
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "kind",
             "filename",
@@ -91,12 +91,23 @@ class FundsCheckRequestSerializer(serializers.Serializer):
 
 
 class FundsCheckSerializer(serializers.ModelSerializer):
-    documents = serializers.PrimaryKeyRelatedField(many=True, read_only=True)
+    documents: serializers.PrimaryKeyRelatedField = serializers.PrimaryKeyRelatedField(
+        many=True, read_only=True
+    )
     route = serializers.CharField(source="route.code", default=None, read_only=True)
 
     class Meta:
         model = FundsCheck
-        fields = ("id", "documents", "route", "status", "results", "task_id", "error", "created_at")
+        fields: tuple[str, ...] = (
+            "id",
+            "documents",
+            "route",
+            "status",
+            "results",
+            "task_id",
+            "error",
+            "created_at",
+        )
 
 
 class ProfileFactSerializer(serializers.ModelSerializer):
@@ -104,7 +115,7 @@ class ProfileFactSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ProfileFact
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "kind",
             "data",
@@ -128,12 +139,12 @@ class ProfileFactSerializer(serializers.ModelSerializer):
 
 class NewFactSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=ProfileFact.Kind.choices)
-    data = serializers.JSONField()
+    data = serializers.JSONField()  # type: ignore[assignment]  # an API field named 'data'
 
 
 class FactEditSerializer(serializers.Serializer):
     version = serializers.IntegerField(min_value=1)
-    data = serializers.JSONField()
+    data = serializers.JSONField()  # type: ignore[assignment]  # an API field named 'data'
 
 
 class FactVersionSerializer(serializers.Serializer):
@@ -165,7 +176,7 @@ class QuestionnaireSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Questionnaire
-        fields = (
+        fields: tuple[str, ...] = (
             "nationality",
             "second_nationality",
             "date_of_birth",
@@ -209,7 +220,7 @@ class DestinationChoiceSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = DestinationChoice
-        fields = ("id", "country", "name", "active", "chosen_at", "archived_at")
+        fields: tuple[str, ...] = ("id", "country", "name", "active", "chosen_at", "archived_at")
 
     def get_name(self, obj) -> str:
         return DESTINATIONS[obj.country]
@@ -229,7 +240,7 @@ class ChooseDestinationSerializer(serializers.Serializer):
 class OccupationCodeSerializer(serializers.ModelSerializer):
     class Meta:
         model = OccupationCode
-        fields = ("system", "code", "title", "teer")
+        fields: tuple[str, ...] = ("system", "code", "title", "teer")
 
 
 class OccupationSuggestionSerializer(serializers.Serializer):
@@ -242,7 +253,7 @@ class OccupationSuggestionSerializer(serializers.Serializer):
 class CandidateOccupationSerializer(serializers.ModelSerializer):
     class Meta:
         model = CandidateOccupation
-        fields = ("system", "code", "title", "mapped", "created_at")
+        fields: tuple[str, ...] = ("system", "code", "title", "mapped", "created_at")
 
 
 class ChooseOccupationSerializer(serializers.Serializer):
@@ -259,7 +270,7 @@ class MeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Candidate
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "email",
             "first_name",

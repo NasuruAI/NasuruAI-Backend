@@ -35,7 +35,7 @@ from .normalize import same_organisation
 Outcome = JobCheck.Outcome
 Check = JobCheck.Check
 
-WEIGHTS = {
+WEIGHTS: dict[str, int] = {
     Check.COMPANY_REAL: 25,
     Check.CAN_SPONSOR: 30,
     Check.ON_EMPLOYER_SITE: 20,
@@ -132,7 +132,8 @@ class Result:
     @property
     def points(self) -> int:
         weight = WEIGHTS[self.check]
-        return {Outcome.PASS: weight, Outcome.UNKNOWN: weight // 2, Outcome.FAIL: 0}[self.outcome]
+        points: dict[str, int] = {Outcome.PASS: weight, Outcome.UNKNOWN: weight // 2, Outcome.FAIL: 0}
+        return points[self.outcome]
 
 
 # ---------------------------------------------------------------------------

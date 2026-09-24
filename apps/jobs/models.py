@@ -196,6 +196,44 @@ class SavedJob(BaseModel):
         return f"{self.candidate_id} saved {self.job_id}"
 
 
+class JobAlertSettings(BaseModel):
+    """How a candidate wants new matching jobs announced (US-204, M2-7).
+
+    Channels come from the notification preferences for ``job_alert``; this
+    holds what makes a match worth a message and how often."""
+
+    STRONG_FIT = 70
+
+    candidate = models.OneToOneField(
+        "candidates.Candidate", on_delete=models.CASCADE, related_name="job_alert_settings"
+    )
+    enabled = models.BooleanField(default=True)
+    min_fit = models.PositiveSmallIntegerField(
+        default=STRONG_FIT, help_text="Fit score (0-100) a new job needs to be announced."
+    )
+    max_jobs = models.PositiveSmallIntegerField(default=5, help_text="Jobs listed in one digest.")
+    last_digest_on = models.DateField(null=True, blank=True)
+
+    def __str__(self) -> str:
+        return f"Job alerts for {self.candidate_id}"
+
+
+class JobAlertSent(BaseModel):
+    """One row per job announced to a candidate: never the same job twice."""
+
+    candidate = models.ForeignKey("candidates.Candidate", on_delete=models.CASCADE, related_name="+")
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="+")
+    digest_on = models.DateField()
+    fit_score = models.PositiveSmallIntegerField()
+
+    class Meta:
+        ordering = ("-created_at",)
+        constraints = [models.UniqueConstraint(fields=["candidate", "job"], name="one_alert_per_job")]
+
+    def __str__(self) -> str:
+        return f"{self.job_id} announced to {self.candidate_id}"
+
+
 def offer_check_path(instance, filename: str) -> str:
     """Under the candidate's own prefix, like every file a candidate owns
     (apps.candidates.models.candidate_document_path)."""

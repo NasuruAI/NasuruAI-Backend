@@ -7,6 +7,9 @@
 *.pem
 *.key
 
+
+/docs
+
 # Python
 .venv/
 venv/

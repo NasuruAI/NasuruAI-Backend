@@ -34,6 +34,8 @@ DESTINATIONS = {
     "US": "United States",
 }
 
+DESTINATION_CHOICES: list[tuple[str, str]] = sorted(DESTINATIONS.items(), key=lambda item: item[1])
+
 #: Countries of origin with their own grading and document profiles.
 ORIGINS = {"NG": "Nigeria", "GH": "Ghana", "KE": "Kenya"}
 
@@ -47,7 +49,7 @@ class Candidate(BaseModel):
     onboarding_completed_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self) -> str:
-        return f"Candidate {self.user.email}"
+        return f"Candidate {self.user.identifier}"
 
 
 def candidate_document_path(instance, filename: str) -> str:
@@ -331,7 +333,7 @@ class Questionnaire(BaseModel):
 
 class DestinationChoice(BaseModel):
     candidate = models.ForeignKey(Candidate, on_delete=models.CASCADE, related_name="destinations")
-    country = models.CharField(max_length=2, choices=sorted(DESTINATIONS.items(), key=lambda item: item[1]))
+    country = models.CharField(max_length=2, choices=DESTINATION_CHOICES)
     active = models.BooleanField(default=True)
     chosen_at = models.DateTimeField()
     archived_at = models.DateTimeField(null=True, blank=True)

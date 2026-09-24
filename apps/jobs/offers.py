@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import re
+from operator import attrgetter
 from typing import Literal
 
 from django.db.models import Q
@@ -249,12 +250,8 @@ def check_sponsor(facts: dict) -> dict:
             if len(loaded) == 1
             else "any sponsor register we hold"
         )
-        source = (
-            SponsorRegisterEntry.objects.filter(register=loaded[0])
-            .select_related("source")
-            .first()
-            .source.url
-        )
+        sample = SponsorRegisterEntry.objects.filter(register=loaded[0]).select_related("source").first()
+        source = sample.source.url if sample is not None else ""
         return _result(
             "sponsor_register",
             "fail",
@@ -372,7 +369,7 @@ def check_sender_domain(facts: dict) -> dict:
             )
     dated = [record for record in lookups if record.registered_at]
     if dated and len(dated) == len(lookups):
-        oldest = min(dated, key=lambda record: record.registered_at)
+        oldest = min(dated, key=attrgetter("registered_at"))
         return _result(
             "sender_domain",
             "pass",

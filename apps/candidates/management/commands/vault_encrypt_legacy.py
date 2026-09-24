@@ -33,7 +33,8 @@ class Command(BaseCommand):
             old_name = document.file.name
             vault.save(document.file, document.original_filename, document.candidate, plain)
             document.save(update_fields=["file", "updated_at"])
-            document.file.storage.delete(old_name)
+            if old_name:
+                document.file.storage.delete(old_name)
             done += 1
         verb = "would encrypt" if options["dry_run"] else "encrypted"
         self.stdout.write(

@@ -99,8 +99,8 @@ def _apply_side_effects(form: FormDefinition, submission: FormSubmission, user) 
     """What a submission *means* downstream, decided by the form's purpose (§3.5)."""
     from apps.accounts.models import StudentProfile
 
-    if form.purpose == FormDefinition.Purpose.STUDENT_INTAKE and submission.student_id:
-        student = submission.student
+    student = submission.student
+    if form.purpose == FormDefinition.Purpose.STUDENT_INTAKE and student is not None:
         data = submission.data
         for source, target in (
             ("date_of_birth", "date_of_birth"),

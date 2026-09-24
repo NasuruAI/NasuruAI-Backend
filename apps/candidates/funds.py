@@ -164,7 +164,7 @@ def analyse(
 
     run = longest_run(set(balances))
     run_days = (run[1] - run[0]).days + 1 if run else 0
-    if not balances:
+    if not balances or run is None:
         results.append(
             _result("coverage", "unknown", "We couldn't read any dated balances from these statements.")
         )
@@ -215,6 +215,7 @@ def analyse(
             )
         )
     else:
+        needed: Decimal | None
         needed, rate_note = required, ""
         if currency != required_currency.upper():
             converted = convert(required, required_currency, currency) if convert else None

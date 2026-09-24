@@ -303,6 +303,8 @@ def schedule_expiry_reminders(today: date | None = None) -> int:
     for document in CandidateDocument.objects.select_related("candidate__user").filter(
         expires_on__gte=today, expires_on__lte=horizon
     ):
+        if document.expires_on is None:  # excluded by the filter; keeps the arithmetic safe
+            continue
         days = (document.expires_on - today).days
         thresholds = [365, 90, 30] if document.kind == CandidateDocument.Kind.PASSPORT else [90, 30]
         due = [t for t in thresholds if days <= t]
@@ -618,7 +620,11 @@ def _confirmed_titles(candidate) -> list[str]:
 
 def suggest_occupations(candidate, limit: int = 3) -> list[dict]:
     active = active_destination(candidate)
-    system = DESTINATION_SYSTEM.get(active.country) if active else OccupationCode.System.ISCO08
+    system = (
+        DESTINATION_SYSTEM.get(active.country, OccupationCode.System.ISCO08)
+        if active
+        else OccupationCode.System.ISCO08
+    )
     suggestions: list[dict] = []
     seen: set[str] = set()
     for title in _confirmed_titles(candidate):

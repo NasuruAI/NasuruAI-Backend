@@ -35,12 +35,12 @@ def create_notification(
     category: str,
     body: str,
     subject: str = "",
-    channel: str = None,
+    channel: str | None = None,
     template_key: str = "",
     action_url: str = "",
-    context: dict = None,
+    context: dict | None = None,
     send_now: bool = True,
-    urgent: bool = None,
+    urgent: bool | None = None,
 ) -> list[Notification]:
     """Record a notification and deliver it everywhere the user asked for.
 

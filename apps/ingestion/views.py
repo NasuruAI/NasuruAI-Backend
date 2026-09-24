@@ -6,6 +6,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasAdminPermission
 
@@ -87,7 +88,7 @@ class IngestionRunSerializer(serializers.ModelSerializer):
         )
 
 
-class _Moderation:
+class _Moderation(APIView):
     permission_classes = [HasAdminPermission]
     required_admin_permission = "can_moderate_listings"
 

@@ -37,7 +37,7 @@ defaults:
 
 jobs:
   lint:
-    name: Lint, format and lockfile
+    name: Lint, format, types and lockfile
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -54,10 +54,12 @@ jobs:
         run: uv lock --check
       - name: Install
         run: uv sync --all-groups
-      - name: ruff check
+      - name: ruff check (annotated on the diff)
         run: uv run ruff check --output-format=github .
-      - name: ruff format
-        run: uv run ruff format --check --diff .
+      - name: Commit hooks on every file (lint, format, mypy, lock)
+        # The same .pre-commit-config.yaml every local commit runs. A commit
+        # made with --no-verify, or from a fork without the hook, fails here.
+        run: uv run pre-commit run --all-files --show-diff-on-failure
       - name: Byte-compile every module
         # Catches a syntax error in a file no test imports.
         run: uv run python -m compileall -q -x '/(\.venv|node_modules)/' apps config tests

@@ -3,17 +3,26 @@
 from rest_framework import serializers
 
 from . import offers
-from .models import Employer, Job, JobCheck, OfferCheck, ScamReport
+from .models import Employer, Job, JobAlertSent, JobAlertSettings, JobCheck, OfferCheck, ScamReport
 from .normalize import domain_of
 
 
 class JobCheckSerializer(serializers.ModelSerializer):
     check = serializers.CharField(source="kind", read_only=True)
-    label = serializers.CharField(source="get_kind_display", read_only=True)
+    label = serializers.CharField(source="get_kind_display", read_only=True)  # type: ignore[assignment]  # an API field named 'label'
 
     class Meta:
         model = JobCheck
-        fields = ("check", "label", "outcome", "points", "max_points", "evidence", "source_url", "checked_at")
+        fields: tuple[str, ...] = (
+            "check",
+            "label",
+            "outcome",
+            "points",
+            "max_points",
+            "evidence",
+            "source_url",
+            "checked_at",
+        )
 
 
 class JobSerializer(serializers.ModelSerializer):
@@ -21,7 +30,7 @@ class JobSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Job
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "title",
             "employer",
@@ -46,7 +55,7 @@ class JobDetailSerializer(JobSerializer):
     checks = JobCheckSerializer(many=True, read_only=True)
 
     class Meta(JobSerializer.Meta):
-        fields = (*JobSerializer.Meta.fields, "description_html", "checks")
+        fields: tuple[str, ...] = (*JobSerializer.Meta.fields, "description_html", "checks")
 
 
 class EmployerSerializer(serializers.ModelSerializer):
@@ -54,7 +63,7 @@ class EmployerSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Employer
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "name",
             "normalized_name",
@@ -84,7 +93,7 @@ class EmployerSerializer(serializers.ModelSerializer):
 
 class StaffJobSerializer(JobDetailSerializer):
     class Meta(JobDetailSerializer.Meta):
-        fields = (
+        fields: tuple[str, ...] = (
             *JobDetailSerializer.Meta.fields,
             "visible",
             "hidden_by_moderator",
@@ -120,7 +129,7 @@ class OfferCheckSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = OfferCheck
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "status",
             "verdict",
@@ -158,7 +167,7 @@ class MyReportSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ScamReport
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "status",
             "status_label",
@@ -180,7 +189,7 @@ class StaffScamReportSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ScamReport
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "status",
             "reporter",
@@ -224,3 +233,24 @@ class PublicScamSerializer(serializers.Serializer):
     sender_domain = serializers.CharField()
     summary = serializers.CharField()
     confirmed_at = serializers.DateTimeField()
+
+
+class JobAlertSettingsSerializer(serializers.ModelSerializer):
+    """US-204. Channels are the `job_alert` notification preferences."""
+
+    min_fit = serializers.IntegerField(min_value=0, max_value=100, required=False)
+    max_jobs = serializers.IntegerField(min_value=1, max_value=20, required=False)
+
+    class Meta:
+        model = JobAlertSettings
+        fields: tuple[str, ...] = ("enabled", "min_fit", "max_jobs", "last_digest_on")
+        read_only_fields = ("last_digest_on",)
+
+
+class JobAlertSentSerializer(serializers.ModelSerializer):
+    title = serializers.CharField(source="job.title", read_only=True)
+    employer = serializers.CharField(source="job.employer.name", read_only=True)
+
+    class Meta:
+        model = JobAlertSent
+        fields: tuple[str, ...] = ("job", "title", "employer", "digest_on", "fit_score")

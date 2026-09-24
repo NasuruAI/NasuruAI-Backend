@@ -52,7 +52,7 @@ class ReferralCode(BaseModel):
 
     @property
     def owner_label(self) -> str:
-        if self.student_id:
+        if self.student is not None:
             return str(self.student.user)
         return self.partner_name or "unassigned"
 

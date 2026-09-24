@@ -1,0 +1,13 @@
+#!/bin/sh
+# Versioned pre-commit hook: lint, format and type checks on what is being
+# committed. A failing check prints its findings and stops the commit.
+#
+# It lives in the repository, so every clone and fork has it. Git runs it once
+# `core.hooksPath` points here, which `make install`, `make hooks` and the first
+# `manage.py` command in a checkout all set. CI runs the same checks, so
+# `git commit --no-verify` only postpones the failure.
+if ! command -v uv >/dev/null 2>&1; then
+    echo "pre-commit: uv is not installed (https://docs.astral.sh/uv/). Install it, then commit again." >&2
+    exit 1
+fi
+exec uv run --frozen pre-commit run --config .pre-commit-config.yaml --hook-stage pre-commit

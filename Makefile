@@ -32,8 +32,13 @@ setup: infra install migrate ## Full first-run setup: infra, dependencies, migra
 	@echo "Ready. 'make dev' starts Django; see 'make help' for the worker, beat and relay."
 
 .PHONY: install
-install: ## Sync the Python environment from uv.lock
+install: hooks ## Sync the Python environment from uv.lock and turn on the commit hooks
 	uv sync
+
+.PHONY: hooks
+hooks: ## Run lint, format and mypy on every commit (.githooks/pre-commit)
+	git config core.hooksPath .githooks
+	@echo "Commit hooks on: every commit runs ruff and mypy (.pre-commit-config.yaml)."
 
 .PHONY: lock
 lock: ## Re-resolve uv.lock after editing pyproject.toml
@@ -187,9 +192,18 @@ test-concurrency: ## Real-Postgres race tests (threads, real commits)
 	$(PYTEST) -m concurrency $(ARGS)
 
 .PHONY: lint
-lint: ## ruff lint and format check
+lint: ## ruff lint and format check, and mypy
 	$(UV) ruff check .
 	$(UV) ruff format --check .
+	$(UV) mypy
+
+.PHONY: typecheck
+typecheck: ## mypy over apps/ and config/
+	$(UV) mypy
+
+.PHONY: precommit
+precommit: ## Every commit hook, on every file (what CI runs)
+	$(UV) pre-commit run --all-files
 
 # What Backend CI (.github/workflows/backend-ci.yml) gates on, runnable locally.
 # The deploy check uses production settings with throwaway keys; values set
@@ -201,7 +215,7 @@ PROD_CHECK_ENV := ENVIRONMENT=production DJANGO_DEBUG=False PAYMENTS_MOCK_MODE=F
 	VAULT_MASTER_KEY=$$(uv run python -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())')
 
 .PHONY: ci
-ci: ## Every CI gate: lock, lint, format, deploy check, schema, migrations, tests + coverage
+ci: ## Every CI gate: lock, lint, format, types, deploy check, schema, migrations, tests + coverage
 	uv lock --check
 	$(MAKE) lint
 	$(PROD_CHECK_ENV) uv run python manage.py check --deploy --fail-level WARNING

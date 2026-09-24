@@ -70,14 +70,14 @@ class TaskContext:
     """What a handler receives. All writes should go through ``step`` or
     ``fenced_atomic`` so a zombie worker can never commit after takeover."""
 
-    id: object
+    id: uuid.UUID
     kind: str
     payload: dict
     attempts: int
     max_attempts: int
     token: int
     lease_seconds: int
-    owner_id: object = None
+    owner_id: uuid.UUID | None = None
 
     @property
     def is_last_attempt(self) -> bool:

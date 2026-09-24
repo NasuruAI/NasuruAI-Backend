@@ -18,6 +18,7 @@ dependencies = [
     "djangorestframework-simplejwt==5.5.1",
     "django-otp==1.6.1",              # TOTP for staff and the Django admin
     "qrcode==8.2",                    # TOTP enrolment QR codes
+    "phonenumbers==9.0.40",           # phone sign-up: one E.164 number however it is typed
     # --- Async / queue ---
     "celery==5.5.3",
     "redis==6.4.0",
@@ -69,6 +70,11 @@ dev = [
     "factory-boy==3.3.3",
     "ruff==0.12.11",
     "pytest-cov==7.1.0",              # coverage gate in CI
+    # Type checking: run by the pre-commit hook and CI.
+    "mypy==2.3.1",
+    "django-stubs[compatible-mypy]==6.1.1",
+    "djangorestframework-stubs[compatible-mypy]==3.18.1",
+    "pre-commit==4.6.2",              # runs lint and mypy on every commit
 ]
 
 # There is no package to build here — this is an application, not a library —
@@ -128,3 +134,18 @@ exclude_also = [
     "raise NotImplementedError",
     "pragma: no cover",
 ]
+
+[tool.mypy]
+python_version = "3.13"
+plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+files = ["apps", "config"]
+exclude = ['/migrations/']
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+strict_equality = true
+check_untyped_defs = true
+
+[tool.django-stubs]
+django_settings_module = "config.settings"

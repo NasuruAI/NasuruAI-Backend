@@ -33,7 +33,7 @@ def http_search(query: str, api_key: str, timeout: float):
 
     response = requests.get(
         SEARCH_URL,
-        params={"q": query, "items_per_page": 10},
+        params={"q": query, "items_per_page": "10"},
         auth=(api_key, ""),
         timeout=timeout,
         headers={"User-Agent": ingest_http.user_agent()},

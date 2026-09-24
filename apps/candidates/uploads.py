@@ -92,7 +92,7 @@ def complete(candidate, session_id, *, owner=None) -> tuple[CandidateDocument, b
         session = UploadSession.objects.select_for_update().filter(pk=session_id, candidate=candidate).first()
         if session is None:
             raise UploadSession.DoesNotExist
-        if session.status == UploadSession.Status.COMPLETE and session.document_id:
+        if session.status == UploadSession.Status.COMPLETE and session.document is not None:
             return session.document, False  # completing twice is one document
         if session.expires_at < timezone.now():
             raise UploadError("This upload expired. Start again.")

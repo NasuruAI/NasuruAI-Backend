@@ -15,7 +15,7 @@ class GatewayOptionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = PaymentGatewayConfig
-        fields = ("gateway", "label", "currency", "is_test_mode")
+        fields: tuple[str, ...] = ("gateway", "label", "currency", "is_test_mode")
         read_only_fields = fields
 
 
@@ -24,7 +24,7 @@ class PaymentGatewayConfigSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = PaymentGatewayConfig
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "gateway",
             "label",
@@ -63,7 +63,7 @@ class PaymentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Payment
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "reference",
             "gateway",
@@ -88,7 +88,7 @@ class StaffPaymentSerializer(PaymentSerializer):
     student_email = serializers.CharField(source="student.user.email", read_only=True, default=None)
 
     class Meta(PaymentSerializer.Meta):
-        fields = (
+        fields: tuple[str, ...] = (
             *PaymentSerializer.Meta.fields,
             "student_email",
             "email",
@@ -119,7 +119,7 @@ class RefundSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Refund
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "payment",
             "payment_reference",
@@ -140,7 +140,7 @@ class WebhookEventSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = WebhookEvent
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "gateway",
             "event_type",
@@ -159,7 +159,7 @@ class WebhookEventSerializer(serializers.ModelSerializer):
 class ReconciliationRunSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReconciliationRun
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "gateway",
             "started_at",

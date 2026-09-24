@@ -30,12 +30,12 @@ class UnsafeURL(ValueError):
     """The URL points somewhere the server must not fetch."""
 
 
-def _addresses(host: str) -> list[ipaddress._BaseAddress]:
+def _addresses(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     try:
         infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
         raise UnsafeURL(f"{host} does not resolve") from exc
-    return [ipaddress.ip_address(info[4][0].split("%", 1)[0]) for info in infos]
+    return [ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]) for info in infos]
 
 
 def check_url(url: str) -> None:

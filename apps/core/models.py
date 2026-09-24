@@ -68,7 +68,10 @@ class ArchivableModel(models.Model):
 
         self.archived_at = timezone.now()
         self.archived_reason = reason
-        self.save(update_fields=["archived_at", "archived_reason", "updated_at"])
+        fields = ["archived_at", "archived_reason"]
+        if hasattr(self, "updated_at"):  # every archivable model today is also timestamped
+            fields.append("updated_at")
+        self.save(update_fields=fields)
 
 
 class AuditLog(TimeStampedModel):

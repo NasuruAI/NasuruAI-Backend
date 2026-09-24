@@ -12,7 +12,7 @@ class FormDefinitionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = FormDefinition
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "slug",
             "version",
@@ -66,7 +66,7 @@ class PublicFormSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = FormDefinition
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "slug",
             "version",
@@ -86,7 +86,7 @@ class FormSubmissionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = FormSubmission
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "form_definition",
             "form_slug",
@@ -107,7 +107,7 @@ class FormSubmissionSerializer(serializers.ModelSerializer):
 class SubmitFormSerializer(serializers.Serializer):
     """Validates answers against the schema of the version being answered."""
 
-    data = serializers.DictField()
+    data = serializers.DictField()  # type: ignore[assignment]  # an API field named 'data'
     is_draft = serializers.BooleanField(default=False)
     application = serializers.UUIDField(required=False, allow_null=True)
     school = serializers.UUIDField(required=False, allow_null=True)

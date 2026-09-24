@@ -6,7 +6,7 @@ from .models import ReferralCode, ReferralEvent, ReferralPayout, ReferralReward,
 class ReferralRewardRuleSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReferralRewardRule
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "name",
             "trigger",
@@ -32,7 +32,7 @@ class ReferralEventSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ReferralEvent
-        fields = ("id", "event_type", "student_name", "is_flagged", "created_at")
+        fields: tuple[str, ...] = ("id", "event_type", "student_name", "is_flagged", "created_at")
         read_only_fields = fields
 
     def get_student_name(self, obj) -> str:
@@ -48,14 +48,22 @@ class ReferralRewardSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ReferralReward
-        fields = ("id", "amount", "currency", "status", "trigger", "created_at", "approved_at")
+        fields: tuple[str, ...] = (
+            "id",
+            "amount",
+            "currency",
+            "status",
+            "trigger",
+            "created_at",
+            "approved_at",
+        )
         read_only_fields = fields
 
 
 class ReferralPayoutSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReferralPayout
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "amount",
             "currency",
@@ -108,7 +116,7 @@ class StaffReferralCodeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ReferralCode
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "code",
             "owner_type",

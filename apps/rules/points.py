@@ -14,9 +14,10 @@ Design:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
 from django.db.models import Q
 from django.utils import timezone
@@ -391,7 +392,7 @@ def calculate_crs(inputs: dict, table: dict) -> tuple[int, list[Line]]:
 
 
 def crs_what_ifs(inputs: dict, table: dict, total: int) -> list[WhatIf]:
-    options = []
+    options: list[tuple[str, dict[str, Any]]] = []
     first = inputs.get("first_language_clb") or dict.fromkeys(ABILITIES, 0)
     if min(first.values()) < 9:
         options.append(
@@ -668,7 +669,7 @@ def calculate(
     )
 
 
-INPUT_BUILDERS = {
+INPUT_BUILDERS: dict[str, Callable[[dict, dict, date], tuple[dict, list[str]]]] = {
     Scheme.CA_CRS: crs_inputs_from_profile,
     Scheme.DE_OPPORTUNITY_CARD: opportunity_inputs_from_profile,
     Scheme.GB_SKILLED_WORKER: uk_inputs_from_profile,

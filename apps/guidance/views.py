@@ -181,7 +181,7 @@ class ArrivalItemView(APIView):
 # --- Researchers --------------------------------------------------------------------------------
 
 
-class _Research:
+class _Research(APIView):
     permission_classes = [ResearchPermission]
     required_admin_permission = "can_research"
 

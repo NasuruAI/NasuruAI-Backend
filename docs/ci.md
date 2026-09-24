@@ -9,7 +9,7 @@ configured for the gate to actually hold.
 
 | Job | What it checks | Why |
 |---|---|---|
-| `lint` | `uv lock --check`, `ruff check`, `ruff format --check`, byte-compiling every module, `actionlint` on the workflows | A stale lock means CI tests different packages from the ones deployed; formatting drift makes review noisy; a syntax error in a file no test imports would otherwise ship |
+| `lint` | `uv lock --check`, then every commit hook on every file (ruff lint, ruff format, mypy, lockfile), byte-compiling every module, `actionlint` on the workflows | A stale lock means CI tests different packages from the ones deployed; formatting drift makes review noisy; a syntax error in a file no test imports would otherwise ship |
 | `security` | `pip-audit --strict` on every package in `uv.lock`; gitleaks over the full git history | A known-vulnerable dependency or a committed secret never merges. Details in `docs/security.md` |
 | `django-checks` | `check --deploy --fail-level WARNING` with production settings; `spectacular --validate --fail-on-warn` | Insecure production settings and API schema drift fail the build instead of reaching the frontend client |
 | `migrations` | `makemigrations --check`, every migration applied to an empty pgvector database, `migrate --check` | A model change without its migration, or a migration that cannot apply from scratch |
@@ -23,6 +23,30 @@ Every third-party action is pinned to a full commit SHA with the version in a
 comment, and the workflow token is read-only. Dependabot proposes updates to
 the pins, the uv lock and the base image weekly; each one is a pull request that
 goes through this same gate.
+
+## Commit hooks
+
+Every `git commit` runs ruff (lint and format), mypy and the lockfile check
+on what is being committed. A failing check prints what is wrong and the
+commit stops; fix it, `git add`, commit again.
+
+- The checks are defined once, in `.pre-commit-config.yaml`, and run with the
+  tool versions pinned in `uv.lock`.
+- The hook is versioned in `.githooks/pre-commit`, so every clone and fork has
+  it. Git runs it once `core.hooksPath` is `.githooks`, which `make install`,
+  `make hooks` and the first `python manage.py …` in a checkout all set.
+- `git commit --no-verify` skips it locally, and nothing else: the `lint` job
+  runs the same config over every file, including on pull requests from
+  forks, so the pull request fails instead.
+- mypy runs over the whole of `apps/` and `config/` (types cross modules).
+  An error that is genuinely a stub limitation gets a narrow
+  `# type: ignore[code]` with the reason on the same line; nothing else does.
+
+```bash
+make hooks       # turn the hook on (make install does this too)
+make precommit   # every hook on every file, as CI runs them
+make typecheck   # mypy alone
+```
 
 ## Reproducing a failure locally
 

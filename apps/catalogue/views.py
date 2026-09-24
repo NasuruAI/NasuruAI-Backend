@@ -6,12 +6,13 @@ from rest_framework import status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.permissions import HasAdminPermission
 from apps.candidates import services as candidate_services
 from apps.candidates.models import DESTINATIONS
 from apps.sources.views import ResearchPermission
 
-from . import services
-from .models import Institution, Intake, Programme, Requirement, Scholarship
+from . import handoff, services
+from .models import AgencyHandoff, Institution, Intake, Programme, Requirement, Scholarship
 from .serializers import (
     CatalogueInstitutionSerializer,
     CatalogueIntakeSerializer,
@@ -19,6 +20,10 @@ from .serializers import (
     CataloguePublicScholarshipSerializer,
     CatalogueRequirementSerializer,
     CatalogueScholarshipSerializer,
+    HandoffDisclosureSerializer,
+    HandoffRequestSerializer,
+    HandoffSerializer,
+    StaffHandoffSerializer,
     programme_result,
 )
 
@@ -138,7 +143,7 @@ class GradeView(APIView):
 # --- Researchers --------------------------------------------------------------------------------
 
 
-class _Research:
+class _Research(APIView):
     permission_classes = [ResearchPermission]
     required_admin_permission = "can_research"
 
@@ -176,3 +181,91 @@ class StaffScholarshipViewSet(_Research, viewsets.ModelViewSet):
     queryset = Scholarship.objects.select_related("source")
     filterset_fields = ("is_active", "automatic", "institution")
     search_fields = ("name", "provider")
+
+
+# ---------------------------------------------------------------------------
+# Hand off to the agency (US-404)
+# ---------------------------------------------------------------------------
+
+
+def _handoff_error(error: handoff.HandoffError) -> Response:
+    code = (
+        status.HTTP_409_CONFLICT
+        if error.code in ("already_open", "withdrawn")
+        else status.HTTP_400_BAD_REQUEST
+    )
+    return Response({"detail": str(error), "code": error.code}, status=code)
+
+
+class HandoffDisclosureView(APIView):
+    """What the candidate must read before anything is shared with the agency."""
+
+    @extend_schema(operation_id="ai_handoff_disclosure", responses={200: HandoffDisclosureSerializer})
+    def get(self, request):
+        return Response(HandoffDisclosureSerializer(handoff.disclosure()).data)
+
+
+class HandoffListView(APIView):
+    @extend_schema(operation_id="ai_handoff_list", responses={200: HandoffSerializer(many=True)})
+    def get(self, request):
+        candidate = candidate_services.get_or_create_candidate(request.user)
+        rows = AgencyHandoff.objects.filter(candidate=candidate).prefetch_related("programmes__institution")
+        return Response(HandoffSerializer(rows, many=True).data)
+
+    @extend_schema(
+        operation_id="ai_handoff_create", request=HandoffRequestSerializer, responses={201: HandoffSerializer}
+    )
+    def post(self, request):
+        serializer = HandoffRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        candidate = candidate_services.get_or_create_candidate(request.user)
+        try:
+            created = handoff.request(
+                candidate,
+                consent=data["consent"],
+                disclosure_version=data["disclosure_version"],
+                programme_ids=data["programme_ids"],
+                message=data["message"],
+            )
+        except handoff.HandoffError as error:
+            return _handoff_error(error)
+        return Response(HandoffSerializer(created).data, status=status.HTTP_201_CREATED)
+
+
+class HandoffWithdrawView(APIView):
+    @extend_schema(operation_id="ai_handoff_withdraw", request=None, responses={200: HandoffSerializer})
+    def post(self, request, handoff_id):
+        candidate = candidate_services.get_or_create_candidate(request.user)
+        try:
+            withdrawn = handoff.withdraw(candidate, handoff_id)
+        except handoff.HandoffError as error:
+            return _handoff_error(error)
+        return Response(HandoffSerializer(withdrawn).data)
+
+
+class StaffHandoffViewSet(viewsets.ModelViewSet):
+    """The agency's queue of consented requests (US-404)."""
+
+    permission_classes = [HasAdminPermission]
+    required_admin_permission = "can_manage_students"
+    serializer_class = StaffHandoffSerializer
+    http_method_names = ["get", "patch", "head", "options"]
+    filterset_fields = ("status", "assigned_to")
+    queryset = AgencyHandoff.objects.select_related("candidate__user", "assigned_to").prefetch_related(
+        "programmes__institution", "candidate__destinations"
+    )
+
+    def perform_update(self, serializer):
+        data = serializer.validated_data
+        try:
+            handoff.update_by_staff(
+                serializer.instance,
+                status=data.get("status"),
+                assigned_to=data.get("assigned_to"),
+                staff_note=data.get("staff_note"),
+            )
+        except handoff.HandoffError as error:
+            from rest_framework.exceptions import ValidationError
+
+            raise ValidationError({"detail": str(error), "code": error.code}) from error

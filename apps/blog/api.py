@@ -27,6 +27,7 @@ from rest_framework.views import APIView
 from apps.accounts.models import User
 from apps.accounts.permissions import HasAdminPermission
 from apps.core import audit
+from apps.core.auth import authenticated_user, request_dict
 from apps.core.models import AuditLog
 from apps.core.pagination import DefaultPagination
 
@@ -103,7 +104,7 @@ class SettingsPagination(DefaultPagination):
     """
 
     @property
-    def page_size(self):  # type: ignore[override]
+    def page_size(self):
         return BlogSettings.load().posts_per_page
 
     @page_size.setter
@@ -631,14 +632,14 @@ class AdminAuthorViewSet(viewsets.ModelViewSet):
         queryset = AuthorProfile.objects.select_related("user")
         if self._may_edit_anyone():
             return queryset
-        return queryset.filter(user=self.request.user)
+        return queryset.filter(user=authenticated_user(self.request))
 
     def perform_create(self, serializer):
         # A writer can only create their own profile, whatever `user` they send.
         if self._may_edit_anyone():
             serializer.save()
         else:
-            serializer.save(user=self.request.user)
+            serializer.save(user=authenticated_user(self.request))
 
     def perform_update(self, serializer):
         if not self._may_edit_anyone() and serializer.instance.user_id != self.request.user.pk:
@@ -646,7 +647,7 @@ class AdminAuthorViewSet(viewsets.ModelViewSet):
         serializer.save()
 
     def _may_edit_anyone(self) -> bool:
-        user = self.request.user
+        user = authenticated_user(self.request)
         if user.role == User.Role.SUPERADMIN:
             return True
         profile = getattr(user, "admin_profile", None)
@@ -776,7 +777,7 @@ class AdminFaqViewSet(viewsets.ModelViewSet):
         return queryset
 
     def perform_create(self, serializer):
-        slug = self.request.data.get("post")
+        slug = request_dict(self.request).get("post")
         post = Post.objects.filter(slug=slug).first()
         if post is None:
             raise ValidationError({"post": "Send the post's slug."})

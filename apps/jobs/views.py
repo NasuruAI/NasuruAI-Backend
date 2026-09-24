@@ -24,11 +24,13 @@ from apps.candidates import services as candidate_services
 from apps.candidates.models import DESTINATIONS
 from apps.core.idempotency import idempotent
 
-from . import fit, scams, services
-from .models import Employer, Job, JobCheck, OfferCheck, SavedJob, ScamReport
+from . import alerts, fit, scams, services
+from .models import Employer, Job, JobAlertSent, JobCheck, OfferCheck, SavedJob, ScamReport
 from .normalize import normalize_title
 from .serializers import (
     EmployerSerializer,
+    JobAlertSentSerializer,
+    JobAlertSettingsSerializer,
     JobDetailSerializer,
     JobSerializer,
     ModerationNoteSerializer,
@@ -227,7 +229,7 @@ class SavedJobsView(APIView):
 # ---------------------------------------------------------------------------
 
 
-class _Moderation:
+class _Moderation(APIView):
     permission_classes = [HasAdminPermission]
     required_admin_permission = "can_moderate_listings"
 
@@ -288,7 +290,7 @@ def _scam_error(exc: scams.ScamError) -> Response:
     return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class _ScopedPost:
+class _ScopedPost(APIView):
     """Adds the view's scoped throttle to POSTs, on top of the default ones."""
 
     def get_throttles(self):
@@ -402,3 +404,35 @@ class StaffScamReportViewSet(
         except scams.ScamError as exc:
             return _scam_error(exc)
         return Response(StaffScamReportSerializer(self.get_queryset().get(pk=report.pk)).data)
+
+
+class JobAlertSettingsView(APIView):
+    """New matching jobs, at most one digest a day and never the same job twice
+    (US-204). Which channels it uses is the `job_alert` notification preference."""
+
+    @extend_schema(operation_id="ai_job_alerts_get", responses={200: JobAlertSettingsSerializer})
+    def get(self, request):
+        candidate = candidate_services.get_or_create_candidate(request.user)
+        return Response(JobAlertSettingsSerializer(alerts.settings_for(candidate)).data)
+
+    @extend_schema(
+        operation_id="ai_job_alerts_update",
+        request=JobAlertSettingsSerializer,
+        responses={200: JobAlertSettingsSerializer},
+    )
+    def patch(self, request):
+        candidate = candidate_services.get_or_create_candidate(request.user)
+        serializer = JobAlertSettingsSerializer(
+            alerts.settings_for(candidate), data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+
+class JobAlertHistoryView(APIView):
+    @extend_schema(operation_id="ai_job_alerts_history", responses={200: JobAlertSentSerializer(many=True)})
+    def get(self, request):
+        candidate = candidate_services.get_or_create_candidate(request.user)
+        sent = JobAlertSent.objects.filter(candidate=candidate).select_related("job__employer")[:100]
+        return Response(JobAlertSentSerializer(sent, many=True).data)

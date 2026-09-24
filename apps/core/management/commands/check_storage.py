@@ -14,7 +14,7 @@ discovering the problem when a student uploads a passport.
 from __future__ import annotations
 
 import uuid
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -36,7 +36,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         backend = settings.STORAGES["default"]["BACKEND"]
-        options_ = settings.STORAGES["default"].get("OPTIONS", {})
+        options_: dict[str, Any] = settings.STORAGES["default"].get("OPTIONS", {})
 
         self.stdout.write(self.style.MIGRATE_HEADING("Storage configuration"))
         self.stdout.write(f"  backend   {backend}")

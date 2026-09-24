@@ -7,6 +7,7 @@ transactional outbox (docs/nasuru-ai/job-queue.md §3.2).
 
 from __future__ import annotations
 
+import functools
 import logging
 import uuid
 from dataclasses import dataclass
@@ -87,7 +88,7 @@ def enqueue(
 
         if inserted:
             if not_before <= now:
-                transaction.on_commit(lambda task_id=row.pk: _publish(task_id))
+                transaction.on_commit(functools.partial(_publish, row.pk))
             return Enqueued(row.pk, True)
 
         existing = _find_in_flight(singleflight_key, coalesce_key)

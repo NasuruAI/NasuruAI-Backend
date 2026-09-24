@@ -125,7 +125,7 @@ def ashby(feed) -> tuple[list[Posting], int]:
         secondary = [_str(loc.get("location")) for loc in item.get("secondaryLocations") or []]
         location = ", ".join([_str(item.get("location")), *secondary]).strip(", ")
         address_country = _str(((item.get("address") or {}).get("postalAddress") or {}).get("addressCountry"))
-        salary = next(
+        salary: dict = next(
             (
                 c
                 for c in ((item.get("compensation") or {}).get("summaryComponents") or [])

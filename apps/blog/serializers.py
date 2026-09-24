@@ -8,6 +8,8 @@ site by accident, which is the usual way that happens.
 
 from __future__ import annotations
 
+from typing import cast
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
@@ -22,7 +24,7 @@ class CategorySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Category
-        fields = ("id", "name", "slug", "description", "display_order", "post_count")
+        fields: tuple[str, ...] = ("id", "name", "slug", "description", "display_order", "post_count")
 
 
 class TagSerializer(serializers.ModelSerializer):
@@ -30,7 +32,7 @@ class TagSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Tag
-        fields = ("id", "name", "slug", "post_count")
+        fields: tuple[str, ...] = ("id", "name", "slug", "post_count")
 
 
 class AuthorSerializer(serializers.Serializer):
@@ -96,7 +98,7 @@ class AuthorPageSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AuthorProfile
-        fields = (
+        fields: tuple[str, ...] = (
             "display_name",
             "slug",
             "headline",
@@ -119,7 +121,7 @@ class AuthorPageSerializer(serializers.ModelSerializer):
 class PostFaqSerializer(serializers.ModelSerializer):
     class Meta:
         model = PostFaq
-        fields = ("id", "question", "answer", "display_order")
+        fields: tuple[str, ...] = ("id", "question", "answer", "display_order")
 
 
 class CommentSerializer(serializers.ModelSerializer):
@@ -136,7 +138,7 @@ class CommentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Comment
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "author_name",
             "is_from_staff",
@@ -150,7 +152,9 @@ class CommentSerializer(serializers.ModelSerializer):
         # Filled from the tree the view already built. A nested serializer here
         # would re-query once per comment.
         rows = self.context.get("replies", {}).get(comment.pk, [])
-        return CommentSerializer(rows, many=True, context={**self.context, "replies": {}}).data
+        return cast(
+            "list[dict]", CommentSerializer(rows, many=True, context={**self.context, "replies": {}}).data
+        )
 
 
 class PostListSerializer(serializers.ModelSerializer):
@@ -163,7 +167,7 @@ class PostListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Post
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "title",
             "slug",
@@ -237,7 +241,10 @@ class PostDetailSerializer(PostListSerializer):
             (c for c in rows if c.parent_id is None),
             key=lambda c: (not c.is_pinned, c.created_at),
         )
-        return CommentSerializer(roots, many=True, context={**self.context, "replies": replies}).data
+        return cast(
+            "list[dict]",
+            CommentSerializer(roots, many=True, context={**self.context, "replies": replies}).data,
+        )
 
     def get_author_bio(self, post) -> dict | None:
         """The author box under the article, when the settings ask for one."""
@@ -286,7 +293,7 @@ class PostDetailSerializer(PostListSerializer):
             if len(picked) == limit:
                 break
 
-        return PostListSerializer(picked, many=True, context=self.context).data
+        return cast("list[dict]", PostListSerializer(picked, many=True, context=self.context).data)
 
 
 # ---------------------------------------------------------------------------
@@ -299,7 +306,7 @@ class PostRevisionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = PostRevision
-        fields = ("id", "title", "created_at", "editor_name", "note")
+        fields: tuple[str, ...] = ("id", "title", "created_at", "editor_name", "note")
 
     def get_editor_name(self, revision) -> str:
         return revision.editor.get_full_name() if revision.editor else "system"
@@ -324,7 +331,7 @@ class AdminPostSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Post
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "title",
             "slug",
@@ -438,7 +445,7 @@ class AuthorProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AuthorProfile
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "user",
             "user_email",
@@ -490,7 +497,7 @@ class AdminCommentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Comment
-        fields = (
+        fields: tuple[str, ...] = (
             "id",
             "post_title",
             "post_slug",
@@ -531,7 +538,7 @@ class CommentSubmissionSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=80, required=False, allow_blank=True)
     email = serializers.EmailField(required=False, allow_blank=True)
     website = serializers.URLField(required=False, allow_blank=True)
-    parent = serializers.UUIDField(required=False, allow_null=True)
+    parent = serializers.UUIDField(required=False, allow_null=True)  # type: ignore[assignment]  # an API field named 'parent'
     honeypot = serializers.CharField(required=False, allow_blank=True)
     seconds_on_page = serializers.FloatField(required=False, allow_null=True, min_value=0)
 
