@@ -1,0 +1,44 @@
+{
+  "description": "UK Skilled Worker: salary alternatives (general vs new entrant), English B2, job offer from a sponsor.",
+  "today": "2026-09-23",
+  "route": {"code": "gb-skilled-worker", "country": "GB"},
+  "rules": [
+    {"key": "job_offer", "logic": {"==": [{"var": "offer.sponsor_licensed"}, true]},
+     "gap_text": "A job offer from a UK employer with a sponsor licence."},
+    {"key": "salary_general", "group": "salary", "logic": {">=": [{"var": "offer.salary"}, {"var": "$value"}]},
+     "value": 41700, "unit": "GBP", "gap_text": "A salary of at least £{value} a year."},
+    {"key": "salary_new_entrant", "group": "salary",
+     "logic": {"and": [{"<": [{"var": "age"}, 26]}, {">=": [{"var": "offer.salary"}, {"var": "$value"}]}]},
+     "value": 33400, "unit": "GBP", "gap_text": "If you're under 26, at least £{value} a year."},
+    {"key": "english_b2", "logic": {">=": [{"var": "english.cefr_rank"}, 4]},
+     "gap_text": "Proof of English at CEFR B2."}
+  ],
+  "cases": [
+    {
+      "name": "no offer yet: eligible if, with the offer, salary and English gaps",
+      "context": {"nationality": "NG", "age": 27},
+      "expected": {"status": "eligible_if", "gap_keys": ["english_b2", "job_offer", "salary"],
+                   "gap_texts": {"salary": "A salary of at least £41,700 a year."}}
+    },
+    {
+      "name": "offer at the general threshold with B2 English: eligible",
+      "context": {"age": 30, "english": {"cefr_rank": 5}, "offer": {"sponsor_licensed": true, "salary": 41700}},
+      "expected": {"status": "eligible", "gap_keys": []}
+    },
+    {
+      "name": "under 26 on the new-entrant rate: eligible",
+      "context": {"age": 24, "english": {"cefr_rank": 4}, "offer": {"sponsor_licensed": true, "salary": 34000}},
+      "expected": {"status": "eligible", "gap_keys": []}
+    },
+    {
+      "name": "over 26 on the new-entrant rate: the salary group fails but can be closed",
+      "context": {"age": 30, "english": {"cefr_rank": 4}, "offer": {"sponsor_licensed": true, "salary": 34000}},
+      "expected": {"status": "eligible_if", "gap_keys": ["salary"]}
+    },
+    {
+      "name": "English below B2 is a gap, not a dead end",
+      "context": {"age": 30, "english": {"cefr_rank": 3}, "offer": {"sponsor_licensed": true, "salary": 50000}},
+      "expected": {"status": "eligible_if", "gap_keys": ["english_b2"]}
+    }
+  ]
+}

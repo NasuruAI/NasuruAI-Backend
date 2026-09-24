@@ -1,0 +1,153 @@
+"""Task kinds for answer packs."""
+
+from apps.billing import services as billing
+from apps.core.llm import LlmPermanentError, LlmTransientError
+from apps.ingestion import http as ingest_http
+from apps.jobs.models import Job
+from apps.taskq.errors import Waiting
+from apps.taskq.registry import task
+
+from . import extract, fill, services, write
+from .models import Answer, AnswerPack, FormSchema, GeneratedDocument
+
+FAILURE_MESSAGES = {
+    FormSchema.Status.UNSUPPORTED: "form_unsupported",
+    FormSchema.Status.FAILED: "form_failed",
+}
+
+
+@task("answerpacks.extract", queue="ingest", max_attempts=4, lease_seconds=120, priority=1)
+def extract_form(ctx):
+    """Read one job's form. Single-flight per posting version: every build for
+    the job waits on this one run."""
+    job = Job.objects.filter(pk=ctx.payload["job_id"]).first()
+    if job is None:
+        return {"outcome": "gone"}
+    try:
+        read = extract.read_form(job)
+    except ingest_http.SourceFailed as exc:
+        if not ctx.is_last_attempt:
+            raise
+        read = extract.ReadForm(
+            status=FormSchema.Status.FAILED, ats="unknown", extractor="none", error=str(exc)
+        )
+    return {"schema": ctx.step("store", lambda: services.store_schema(job.pk, ctx.payload["version"], read))}
+
+
+@task("answerpacks.build", queue="llm", max_attempts=4, lease_seconds=180, priority=2)
+def build(ctx):
+    """Answer every field: factual ones from the profile (no model), written
+    ones grounded and checked, sensitive ones left to the candidate."""
+    pack = (
+        AnswerPack.objects.select_related("candidate__user", "job__employer")
+        .filter(pk=ctx.payload["pack_id"])
+        .first()
+    )
+    if pack is None or pack.status in (AnswerPack.Status.READY, AnswerPack.Status.FAILED):
+        return {"outcome": "nothing to do"}
+
+    schema = services.ensure_schema(pack.job)
+    if schema is None:
+        services.set_status(pack.pk, AnswerPack.Status.READING_FORM)
+        ctx.set_progress(stage="reading_form")
+        raise Waiting(2, "reading the form")
+    if schema.status != FormSchema.Status.READY:
+        reason = schema.note or schema.error or "We couldn't read this form."
+        return {
+            "outcome": ctx.step(
+                "failed", lambda: services.fail_pack(pack.pk, FAILURE_MESSAGES[schema.status], reason)
+            )
+        }
+
+    try:
+        ctx.step(
+            "charge",
+            lambda: billing.consume(
+                pack.candidate, services.METER, services.charge_key(pack.candidate_id, pack.job_id)
+            ),
+        )
+    except billing.QuotaExceeded:
+        reason = "You've used this month's answer packs. Upgrade or wait for next month."
+        return {"outcome": ctx.step("failed", lambda: services.fail_pack(pack.pk, "quota_exceeded", reason))}
+
+    services.set_status(pack.pk, AnswerPack.Status.ANSWERING, schema.pk)
+    fields = list(schema.fields.all())
+    profile = fill.build_profile(pack.candidate, pack.job)
+    factual, to_write = [], []
+    for item in fields:
+        answer = fill.answer(item, profile)
+        if answer is None:
+            to_write.append(item)
+        else:
+            factual.append({"field_id": item.pk, **answer})
+    ctx.step("facts", lambda: services.store_answers(pack.pk, factual))
+    ctx.set_progress(stage="answering", done=len(factual), total=len(fields))
+
+    facts = services.writer_facts(pack.candidate)
+    subject = f"candidate:{pack.candidate_id}"
+    for index, item in enumerate(to_write, start=1):
+        ctx.heartbeat()
+        try:
+            ctx.step(
+                f"write:{item.pk}",
+                lambda item=item: services.store_answers(
+                    pack.pk, [{"field_id": item.pk, **write.write(item, facts, pack.job, subject=subject)}]
+                ),
+            )
+        except (LlmPermanentError, LlmTransientError) as exc:
+            if isinstance(exc, LlmTransientError) and not ctx.is_last_attempt:
+                raise
+            guidance = "We couldn't write this one. Answer it yourself."
+            ctx.step(
+                f"write:{item.pk}",
+                lambda item=item, guidance=guidance: services.store_answers(
+                    pack.pk, [{"field_id": item.pk, "kind": Answer.Kind.YOU_ANSWER, "guidance": guidance}]
+                ),
+            )
+        ctx.set_progress(stage="answering", done=len(factual) + index, total=len(fields))
+    ctx.step("finish", lambda: services.finish_pack(pack.pk))
+    ctx.set_progress(stage="ready", done=len(fields), total=len(fields))
+    return {"answers": len(fields), "written": len(to_write)}
+
+
+@task("answerpacks.generate_document", queue="llm", max_attempts=4, lease_seconds=180, priority=3)
+def generate_document(ctx):
+    """A CV or cover letter: charge once, write the grounded parts (one paid
+    step), then fit the page count and store the PDF and DOCX."""
+    document = GeneratedDocument.objects.filter(pk=ctx.payload["document_id"]).first()
+    if document is None or document.status != GeneratedDocument.Status.QUEUED:
+        return {"outcome": "nothing to do"}
+    key = services.document_key(document.candidate_id, document.job_id, document.country, document.kind)
+    try:
+        ctx.step("charge", lambda: billing.consume(document.candidate, services.DOCUMENT_METER, key))
+    except billing.QuotaExceeded:
+        reason = "Your plan doesn't include more CVs this month. Upgrade to make one."
+        return {
+            "outcome": ctx.step(
+                "failed", lambda: services.fail_document(document.pk, "quota_exceeded", reason)
+            )
+        }
+
+    ctx.set_progress(stage="writing")
+    try:
+        content = ctx.step("content", lambda: services.build_content(document.pk))
+    except LlmPermanentError:
+        content = None
+    except LlmTransientError:
+        if not ctx.is_last_attempt:
+            raise
+        content = None
+    if content is None:
+        reason = (
+            "We couldn't write this right now. You haven't been charged."
+            if document.kind == GeneratedDocument.Kind.COVER_LETTER
+            else "We couldn't build this CV. You haven't been charged."
+        )
+        return {
+            "outcome": ctx.step(
+                "failed", lambda: services.fail_document(document.pk, "not_written", reason, refund=True)
+            )
+        }
+
+    ctx.set_progress(stage="formatting")
+    return {"status": ctx.step("render", lambda: services.render_document(document.pk, content))}

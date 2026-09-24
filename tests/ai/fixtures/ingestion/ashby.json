@@ -1,0 +1,25 @@
+{
+  "jobs": [
+    {
+      "id": "0f9e8d",
+      "title": "Machine Learning Engineer",
+      "location": "Amsterdam",
+      "secondaryLocations": [{"location": "Rotterdam"}],
+      "department": "AI",
+      "employmentType": "FullTime",
+      "isRemote": false,
+      "descriptionHtml": "<h2>About</h2><p>Models in production.</p>",
+      "descriptionPlain": "About\nModels in production.",
+      "publishedAt": "2026-09-10T08:30:00.000+00:00",
+      "jobUrl": "https://jobs.ashbyhq.com/acme/0f9e8d",
+      "applyUrl": "https://jobs.ashbyhq.com/acme/0f9e8d/application",
+      "address": {"postalAddress": {"addressCountry": "Netherlands", "addressLocality": "Amsterdam"}},
+      "compensation": {
+        "summaryComponents": [
+          {"compensationType": "EquityPercentage", "minValue": 0.01, "maxValue": 0.05},
+          {"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "EUR", "minValue": 72000, "maxValue": 90000}
+        ]
+      }
+    }
+  ]
+}

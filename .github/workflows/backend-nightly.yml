@@ -1,0 +1,183 @@
+# Backend nightly: the slower, wider net the pull-request gate cannot afford.
+#
+# Order dependence, time-zone assumptions and rare races surface here first.
+# A failure opens (or comments on) a single tracking issue, so it is seen the
+# next morning rather than found by the next person whose pull request trips
+# over it.
+
+name: Backend nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *"      # 02:17 UTC, off the top of the hour when runners queue
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "Shuffle seed to replay (blank for a fresh one)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-nightly
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.11.16"
+  PYTHON_VERSION: "3.13"
+  UV_LOCKED: "1"
+  FORCE_COLOR: "1"
+  PYTHONUNBUFFERED: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scenarios:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: reverse order
+            order: reverse
+          - name: shuffled order
+            order: shuffle
+          - name: time zone UTC+14
+            time_zone: Pacific/Kiritimati
+          - name: time zone UTC-11
+            time_zone: Pacific/Pago_Pago
+          - name: Africa/Lagos, shuffled
+            order: shuffle
+            time_zone: Africa/Lagos
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: nasuru
+          POSTGRES_USER: nasuru
+          POSTGRES_PASSWORD: nasuru
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nasuru" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://nasuru:nasuru@localhost:5432/nasuru
+      REDIS_URL: redis://localhost:6379/0
+      ENVIRONMENT: test
+      DJANGO_DEBUG: "True"
+      PYTHONPATH: tests
+      TEST_ORDER: ${{ matrix.order }}
+      TEST_TIME_ZONE: ${{ matrix.time_zone }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --all-groups
+      - name: Keys and seed
+        env:
+          REPLAY_SEED: ${{ inputs.seed }}
+        run: |
+          key="$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          echo "::add-mask::$key"
+          seed="${REPLAY_SEED:-$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')}"
+          {
+            echo "FIELD_ENCRYPTION_KEY=$key"
+            echo "TEST_SEED=$seed"
+          } >> "$GITHUB_ENV"
+          echo "Replay with: TEST_ORDER=$TEST_ORDER TEST_SEED=$seed TEST_TIME_ZONE=$TEST_TIME_ZONE" >> "$GITHUB_STEP_SUMMARY"
+      - name: pytest
+        run: uv run pytest --create-db -ra -p scenario_plugin -W error::RuntimeWarning
+
+  concurrency:
+    name: Concurrency tests x10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: nasuru
+          POSTGRES_USER: nasuru
+          POSTGRES_PASSWORD: nasuru
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nasuru" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://nasuru:nasuru@localhost:5432/nasuru
+      REDIS_URL: redis://localhost:6379/0
+      ENVIRONMENT: test
+      DJANGO_DEBUG: "True"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --all-groups
+      - name: Field encryption key
+        run: |
+          key="$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          echo "::add-mask::$key"
+          echo "FIELD_ENCRYPTION_KEY=$key" >> "$GITHUB_ENV"
+      - name: pytest -m concurrency, ten times
+        run: |
+          failed=0
+          for run in $(seq 1 10); do
+            echo "::group::run $run"
+            uv run pytest -m concurrency --create-db -ra || failed=$((failed + 1))
+            echo "::endgroup::"
+          done
+          echo "$failed of 10 runs failed" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$failed" -eq 0
+
+  report:
+    name: Report failure
+    needs: [scenarios, concurrency]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Backend nightly is failing"
+          body="The nightly run failed: $RUN_URL
+          The run summary has the seed and time zone to replay it locally."
+          number="$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

@@ -1,0 +1,30 @@
+{
+  "count": 2,
+  "results": [
+    {
+      "id": "5001",
+      "title": "<strong>Data</strong> Analyst",
+      "description": "Analyse data for a Manchester retailer.",
+      "created": "2026-09-18T12:00:00Z",
+      "redirect_url": "https://www.adzuna.co.uk/jobs/land/ad/5001",
+      "company": {"display_name": "Northwind Ltd"},
+      "location": {"display_name": "Manchester, Greater Manchester"},
+      "salary_min": 42000,
+      "salary_max": 48000,
+      "salary_is_predicted": "0",
+      "contract_time": "full_time"
+    },
+    {
+      "id": "5002",
+      "title": "Junior Data Analyst",
+      "description": "Entry-level analytics.",
+      "created": "2026-09-19T12:00:00Z",
+      "redirect_url": "https://www.adzuna.co.uk/jobs/land/ad/5002",
+      "company": {"display_name": "Contoso"},
+      "location": {"display_name": "UK"},
+      "salary_min": 30000,
+      "salary_max": 30000,
+      "salary_is_predicted": "1"
+    }
+  ]
+}

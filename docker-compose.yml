@@ -1,0 +1,101 @@
+# Local development stack.
+#
+# Postgres and Redis for tests (`make infra`), and the full backend stack:
+# API, Celery worker, the Nasuru AI task relay and beat.
+
+services:
+  db:
+    # Postgres 17 with pgvector (job and profile embeddings, docs/nasuru-ai/
+    # architecture.md §1). Debian-based: moving from the alpine image changes
+    # collation, so switch with a dump and restore, never by reusing a volume.
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: nasuru
+      POSTGRES_USER: nasuru
+      POSTGRES_PASSWORD: nasuru
+    ports:
+      # Host ports are offset to avoid clashing with other local stacks.
+      - "5442:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nasuru -d nasuru"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "6390:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    command: python manage.py runserver 0.0.0.0:8000
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://nasuru:nasuru@db:5432/nasuru
+      REDIS_URL: redis://redis:6379/0
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,api
+    volumes:
+      - .:/app
+      - media:/app/media
+    ports:
+      - "8010:8000"
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  worker:
+    build: .
+    command: celery -A config worker --loglevel=info --concurrency=2 -Q celery,interactive,llm,browser,ingest,notify,maintenance
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://nasuru:nasuru@db:5432/nasuru
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - .:/app
+      - media:/app/media
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  relay:
+    build: .
+    # The Nasuru AI outbox relay (docs/nasuru-ai/job-queue.md §3.2).
+    command: python manage.py taskq_relay
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://nasuru:nasuru@db:5432/nasuru
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - .:/app
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  beat:
+    build: .
+    command: celery -A config beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://nasuru:nasuru@db:5432/nasuru
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - .:/app
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+volumes:
+  pgdata:
+  redisdata:
+  media:

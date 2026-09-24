@@ -1,0 +1,317 @@
+"""CVs and cover letters in each destination's format (M3-8, US-303).
+
+What goes on the page comes from confirmed facts, copied, never rewritten:
+roles, employers, dates, duties, qualifications, skills. Tailoring to a job
+only *orders* things (the duties and skills the posting mentions come first).
+The one written part of a CV is a short profile at the top, and of a cover
+letter its body; both go through the same grounding checks as written answers
+(:mod:`.write`).
+
+Formats:
+
+=====  ==============  =====  ======  ==================================================
+Code   Title           Pages  Paper   Notes
+=====  ==============  =====  ======  ==================================================
+GB/IE  CV              2      A4      No photo, date of birth or nationality
+US     Résumé          1      Letter  No photo, date of birth or nationality
+CA     Résumé          2      Letter  No photo, date of birth or nationality
+DE     Lebenslauf      2      A4      Tabular, German headings, place and date line;
+                                      date of birth and nationality only if asked for
+NL/CH  CV              2      A4      Personal details only if asked for
+=====  ==============  =====  ======  ==================================================
+
+No format includes a photo: none is ever required, and leaving it out is the
+safe default everywhere (US-303: "photo optional, off by default").
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from django.utils import timezone
+
+from apps.candidates import services as candidate_services
+from apps.candidates.models import DESTINATIONS, ProfileFact
+from apps.core import llm
+
+from . import write
+
+EN = {
+    "profile": "Profile",
+    "experience": "Experience",
+    "education": "Education",
+    "skills": "Skills",
+    "certifications": "Certifications",
+    "languages": "Languages",
+    "personal": "Personal details",
+    "present": "Present",
+    "birth": "Date of birth",
+    "nationality": "Nationality",
+}
+DE = {
+    "profile": "Kurzprofil",
+    "experience": "Berufserfahrung",
+    "education": "Ausbildung",
+    "skills": "Kenntnisse",
+    "certifications": "Zertifikate",
+    "languages": "Sprachen",
+    "personal": "Persönliche Daten",
+    "present": "heute",
+    "birth": "Geburtsdatum",
+    "nationality": "Staatsangehörigkeit",
+}
+_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+@dataclass(frozen=True)
+class Format:
+    code: str
+    title: str
+    pages: int
+    paper: str  # "A4" or "letter"
+    headings: dict = field(default_factory=lambda: EN)
+    tabular: bool = False
+    personal_details_allowed: bool = False
+    place_and_date: bool = False
+    numeric_dates: bool = False
+
+
+FORMATS = {
+    "GB": Format("gb", "CV", 2, "A4"),
+    "IE": Format("ie", "CV", 2, "A4"),
+    "US": Format("us", "Résumé", 1, "letter"),
+    "CA": Format("ca", "Résumé", 2, "letter"),
+    "DE": Format(
+        "de",
+        "Lebenslauf",
+        2,
+        "A4",
+        DE,
+        tabular=True,
+        personal_details_allowed=True,
+        place_and_date=True,
+        numeric_dates=True,
+    ),
+    "NL": Format("nl", "CV", 2, "A4", personal_details_allowed=True),
+    "CH": Format("ch", "CV", 2, "A4", personal_details_allowed=True, numeric_dates=True),
+}
+
+
+def format_for(country: str) -> Format:
+    return FORMATS.get(country, FORMATS["GB"])
+
+
+def _date(value: str | None, fmt: Format) -> str:
+    if not value:
+        return ""
+    year, _, month = value.partition("-")
+    if not month:
+        return year
+    return f"{month}/{year}" if fmt.numeric_dates else f"{_MONTHS[int(month) - 1]} {year}"
+
+
+def _span(item: dict, fmt: Format) -> str:
+    start = _date(item.get("start"), fmt)
+    end = fmt.headings["present"] if item.get("current") else _date(item.get("end"), fmt)
+    return f"{start} – {end}" if start and end else start or end
+
+
+def _keywords(job) -> set[str]:
+    if job is None:
+        return set()
+    return set(re.findall(r"[a-z][a-z+#.]{2,}", f"{job.title} {job.description_text}".lower()))
+
+
+def _relevance(text: str, keywords: set[str]) -> int:
+    return len(set(re.findall(r"[a-z][a-z+#.]{2,}", text.lower())) & keywords)
+
+
+def _order(items: list[str], keywords: set[str]) -> list[str]:
+    """The ones the job mentions first; otherwise the candidate's own order."""
+    return sorted(items, key=lambda item: -_relevance(item, keywords))
+
+
+def _confirmed(candidate) -> dict[str, list[tuple[str, dict]]]:
+    by_kind: dict[str, list[tuple[str, dict]]] = {}
+    for fact in candidate.facts.filter(status=ProfileFact.Status.CONFIRMED).order_by("created_at"):
+        by_kind.setdefault(fact.kind, []).append((str(fact.pk), fact.data))
+    return by_kind
+
+
+def _header(candidate) -> dict:
+    user = candidate.user
+    student = getattr(user, "student_profile", None)
+    location = ", ".join(
+        p
+        for p in [getattr(student, "state_of_residence", ""), getattr(student, "country_of_residence", "")]
+        if p
+    )
+    return {
+        "name": f"{user.first_name} {user.last_name}".strip() or user.email.split("@")[0],
+        "contact": [
+            part for part in [user.email, user.phone or getattr(student, "whatsapp", ""), location] if part
+        ],
+        "town": getattr(student, "state_of_residence", "") or getattr(student, "country_of_residence", ""),
+    }
+
+
+def _personal(candidate, fmt: Format, include: bool) -> list[list[str]]:
+    if not (include and fmt.personal_details_allowed):
+        return []
+    questionnaire = candidate_services.get_questionnaire(candidate)
+    rows = []
+    if questionnaire.date_of_birth:
+        born = questionnaire.date_of_birth
+        rows.append([fmt.headings["birth"], born.strftime("%d.%m.%Y" if fmt.numeric_dates else "%d %B %Y")])
+    if questionnaire.nationality:
+        rows.append([fmt.headings["nationality"], questionnaire.nationality])
+    return rows
+
+
+def cv_content(candidate, job, fmt: Format, *, include_personal_details: bool, subject: str = "") -> dict:
+    facts = _confirmed(candidate)
+    keywords = _keywords(job)
+
+    def newest(pair):
+        data = pair[1]
+        return "9999" if data.get("current") else (data.get("end") or data.get("start") or "")
+
+    experience = []
+    for _, data in sorted(facts.get("work", []), key=newest, reverse=True):
+        place = ", ".join(
+            p
+            for p in [
+                data.get("city") or "",
+                DESTINATIONS.get(data.get("country") or "", data.get("country") or ""),
+            ]
+            if p
+        )
+        experience.append(
+            {
+                "title": data["title"],
+                "employer": data["employer"],
+                "place": place,
+                "dates": _span(data, fmt),
+                "bullets": _order([d for d in data.get("duties", []) if d.strip()], keywords),
+            }
+        )
+    education = [
+        {
+            "qualification": data["qualification"],
+            "institution": data["institution"],
+            "dates": _span(data, fmt),
+            "detail": data.get("grade") or "",
+        }
+        for _, data in sorted(facts.get("education", []), key=newest, reverse=True)
+    ]
+    skills = [data["name"] for _, data in facts.get("skill", [])]
+    for _, data in facts.get("work", []):
+        skills += data.get("skills", [])
+    skills = _order(list(dict.fromkeys(s.strip() for s in skills if s.strip())), keywords)
+    certifications = [
+        " · ".join(p for p in [data["name"], data.get("issuer") or "", _date(data.get("issued"), fmt)] if p)
+        for _, data in facts.get("certification", [])
+    ]
+    languages = [
+        f"{data['language']} ({'native' if data['level'] == 'native' else data['level']})"
+        for _, data in facts.get("language", [])
+    ]
+
+    summary, summary_flagged, guidance = "", False, ""
+    writer_facts = [
+        {"id": fid, "kind": kind, **data}
+        for kind in ("work", "education", "certification", "skill", "language")
+        for fid, data in facts.get(kind, [])
+    ]
+    if writer_facts and llm.is_enabled():
+        task = (
+            (
+                "Write a 2 to 3 sentence professional profile for the top of the candidate's CV, in the first person "
+                "without 'I' (CV style), tailored to this job."
+            )
+            if job
+            else (
+                "Write a 2 to 3 sentence professional profile for the top of the candidate's CV, in the first person "
+                "without 'I' (CV style)."
+            )
+        )
+        try:
+            result = write.grounded(
+                task, 450, writer_facts, job, purpose="answerpacks.cv_profile", subject=subject
+            )
+        except llm.LlmPermanentError:
+            result = None  # the profile is optional; the rest of the CV is facts
+        if result is not None:
+            summary, summary_flagged, guidance = result.text, result.flagged, result.guidance
+
+    today = timezone.localdate()
+    header = _header(candidate)
+    return {
+        "kind": "cv",
+        "format": fmt.code,
+        "title": fmt.title,
+        "headings": fmt.headings,
+        "tabular": fmt.tabular,
+        **header,
+        "personal": _personal(candidate, fmt, include_personal_details),
+        "summary": summary,
+        "flagged": summary_flagged,
+        "guidance": guidance,
+        "experience": experience,
+        "education": education,
+        "skills": skills,
+        "certifications": certifications,
+        "languages": languages,
+        "place_and_date": ", ".join(p for p in [header["town"], f"{today:%d.%m.%Y}"] if p)
+        if fmt.place_and_date
+        else "",
+    }
+
+
+def letter_content(candidate, job, fmt: Format, *, subject: str = "") -> dict | None:
+    """A one-page cover letter for ``job``. ``None`` when there is nothing to write from."""
+    facts = _confirmed(candidate)
+    writer_facts = [
+        {"id": fid, "kind": kind, **data}
+        for kind in ("work", "education", "certification", "skill", "language")
+        for fid, data in facts.get(kind, [])
+    ]
+    if not writer_facts:
+        return None
+    task = (
+        "Write the body of a cover letter for this job: three or four short paragraphs separated by blank lines. "
+        "No greeting, no sign-off, no address block: those are added for you. Say why this role, what the candidate "
+        "brings (only from the facts), and close with availability to talk."
+    )
+    result = write.grounded(
+        task, 2400, writer_facts, job, purpose="answerpacks.cover_letter", subject=subject
+    )
+    if result is None:
+        return None
+    header = _header(candidate)
+    return {
+        "kind": "cover_letter",
+        "format": fmt.code,
+        **header,
+        "date": timezone.localdate().strftime("%d %B %Y"),
+        "recipient": job.employer.name,
+        "subject": f"Application: {job.title}",
+        "salutation": "Dear Hiring Manager,",
+        "paragraphs": [p.strip() for p in result.text.split("\n\n") if p.strip()],
+        "closing": "Yours sincerely," if fmt.code in ("gb", "ie") else "Kind regards,",
+        "flagged": result.flagged,
+        "guidance": result.guidance,
+    }
+
+
+def shrink(content: dict, bullets: int) -> dict:
+    """The same CV with at most ``bullets`` duties per role (older roles lose
+    theirs first). Used to fit the format's page count."""
+    trimmed = dict(content)
+    roles = []
+    for index, role in enumerate(content.get("experience", [])):
+        cap = bullets if index < 2 else max(0, bullets - 2)
+        roles.append({**role, "bullets": role["bullets"][:cap]})
+    trimmed["experience"] = roles
+    return trimmed

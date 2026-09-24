@@ -1,0 +1,37 @@
+{
+  "id": 4012345,
+  "title": "Data Analyst",
+  "absolute_url": "https://boards.greenhouse.io/acme/jobs/4012345",
+  "questions": [
+    {"required": true, "label": "First Name", "description": null, "fields": [{"name": "first_name", "type": "input_text", "values": []}]},
+    {"required": true, "label": "Last Name", "description": null, "fields": [{"name": "last_name", "type": "input_text", "values": []}]},
+    {"required": true, "label": "Email", "description": null, "fields": [{"name": "email", "type": "input_text", "values": []}]},
+    {"required": false, "label": "Phone", "description": null, "fields": [{"name": "phone", "type": "input_text", "values": []}]},
+    {"required": true, "label": "Resume/CV", "description": null, "fields": [
+      {"name": "resume", "type": "input_file", "values": []},
+      {"name": "resume_text", "type": "textarea", "values": []}
+    ]},
+    {"required": false, "label": "LinkedIn Profile", "description": null, "fields": [{"name": "question_1001", "type": "input_text", "values": []}]},
+    {"required": true, "label": "Current Company", "description": null, "fields": [{"name": "question_1002", "type": "input_text", "values": []}]},
+    {"required": true, "label": "How many years of experience do you have in data analysis?", "description": null, "fields": [{"name": "question_1003", "type": "input_text", "values": []}]},
+    {"required": true, "label": "Which university did you attend?", "description": null, "fields": [{"name": "question_1004", "type": "input_text", "values": []}]},
+    {"required": true, "label": "Do you have experience with SQL?", "description": null, "fields": [{"name": "question_1005", "type": "multi_value_single_select", "values": [{"label": "Yes", "value": 1}, {"label": "No", "value": 0}]}]},
+    {"required": true, "label": "Do you have experience with Kubernetes?", "description": null, "fields": [{"name": "question_1006", "type": "multi_value_single_select", "values": [{"label": "Yes", "value": 1}, {"label": "No", "value": 0}]}]},
+    {"required": true, "label": "Will you now or in the future require sponsorship for employment visa status?", "description": null, "fields": [{"name": "question_1007", "type": "multi_value_single_select", "values": [{"label": "Yes", "value": 1}, {"label": "No", "value": 0}]}]},
+    {"required": true, "label": "What are your salary expectations?", "description": null, "fields": [{"name": "question_1008", "type": "input_text", "values": []}]},
+    {"required": false, "label": "What is your notice period?", "description": null, "fields": [{"name": "question_1009", "type": "input_text", "values": []}]},
+    {"required": false, "label": "Have you ever been convicted of a criminal offence?", "description": null, "fields": [{"name": "question_1010", "type": "multi_value_single_select", "values": [{"label": "Yes", "value": 1}, {"label": "No", "value": 0}]}]},
+    {"required": true, "label": "Why do you want to work at Acme?", "description": "Up to 150 words.", "fields": [{"name": "question_1011", "type": "textarea", "values": []}]},
+    {"required": false, "label": "How did you hear about us?", "description": null, "fields": [{"name": "question_1012", "type": "input_text", "values": []}]},
+    {"required": false, "label": "Hidden tracking", "description": null, "fields": [{"name": "question_1013", "type": "input_hidden", "values": []}]}
+  ],
+  "location_questions": [],
+  "compliance": [
+    {"type": "eeoc", "description": "Voluntary self-identification", "questions": [
+      {"required": false, "label": "Gender", "description": null, "fields": [{"name": "gender", "type": "multi_value_single_select", "values": [{"label": "Male", "value": 1}, {"label": "Female", "value": 2}, {"label": "Decline To Self Identify", "value": 3}]}]}
+    ]}
+  ],
+  "demographic_questions": {"header": "Demographics", "questions": [
+    {"id": 7001, "label": "What are your pronouns?", "required": false, "type": "multi_value_single_select", "answer_options": [{"id": 1, "label": "She/her"}, {"id": 2, "label": "He/him"}]}
+  ]}
+}

@@ -1,0 +1,328 @@
+"""The Nasuru AI API, mounted at ``/api/ai/v1/``.
+
+Each module adds its routes here as it is built (docs/nasuru-ai/build-checklist.md).
+The version lives in the path so a breaking change ships as ``v2`` beside ``v1``
+instead of breaking installed mobile apps.
+"""
+
+from django.urls import include, path, re_path
+from rest_framework.routers import DefaultRouter
+
+from apps.answerpacks import views as answerpack_views
+from apps.billing import views as billing_views
+from apps.candidates import views as candidate_views
+from apps.catalogue import views as catalogue_views
+from apps.coaching import views as coaching_views
+from apps.core import ai_api
+from apps.guidance import views as guidance_views
+from apps.ingestion import views as ingestion_views
+from apps.jobs import views as job_views
+from apps.notify import views as notify_views
+from apps.ops import views as ops_views
+from apps.pathways import views as pathway_views
+from apps.rules import views as rule_views
+from apps.sources import views as source_views
+from apps.taskq import views as taskq_views
+from apps.tracking import views as tracking_views
+
+# Staff routes, each gated on a named AdminProfile permission.
+staff_router = DefaultRouter()
+staff_router.register("sources", source_views.StaffSourceViewSet, basename="staff-source")
+staff_router.register("review-items", source_views.StaffReviewItemViewSet, basename="staff-review-item")
+staff_router.register("fx-rates", source_views.StaffFxRateViewSet, basename="staff-fx-rate")
+staff_router.register("facts", source_views.StaffFactViewSet, basename="staff-fact")
+staff_router.register("routes", rule_views.StaffRouteViewSet, basename="staff-route")
+staff_router.register("rules", rule_views.StaffRuleVersionViewSet, basename="staff-rule")
+staff_router.register("feeds", ingestion_views.StaffFeedViewSet, basename="staff-feed")
+staff_router.register("postings", ingestion_views.StaffPostingViewSet, basename="staff-posting")
+staff_router.register(
+    "ingestion-runs", ingestion_views.StaffIngestionRunViewSet, basename="staff-ingestion-run"
+)
+staff_router.register("employers", job_views.StaffEmployerViewSet, basename="staff-employer")
+staff_router.register("jobs", job_views.StaffJobViewSet, basename="staff-job")
+staff_router.register("scam-reports", job_views.StaffScamReportViewSet, basename="staff-scam-report")
+staff_router.register("institutions", catalogue_views.StaffInstitutionViewSet, basename="staff-institution")
+staff_router.register("programmes", catalogue_views.StaffProgrammeViewSet, basename="staff-programme")
+staff_router.register(
+    "programme-requirements", catalogue_views.StaffRequirementViewSet, basename="staff-requirement"
+)
+staff_router.register("intakes", catalogue_views.StaffIntakeViewSet, basename="staff-intake")
+staff_router.register("scholarships", catalogue_views.StaffScholarshipViewSet, basename="staff-scholarship")
+staff_router.register(
+    "checklist-items", guidance_views.StaffChecklistItemViewSet, basename="staff-checklist-item"
+)
+staff_router.register("portal-fees", guidance_views.StaffPortalFeeViewSet, basename="staff-portal-fee")
+staff_router.register(
+    "credential-guides", guidance_views.StaffCredentialGuideViewSet, basename="staff-credential-guide"
+)
+staff_router.register("arrival-items", guidance_views.StaffArrivalItemViewSet, basename="staff-arrival-item")
+staff_router.register("question-sets", coaching_views.StaffQuestionSetViewSet, basename="staff-question-set")
+staff_router.register("plans", billing_views.StaffPlanViewSet, basename="staff-plan")
+staff_router.register("route-costs", pathway_views.StaffRouteCostViewSet, basename="staff-route-cost")
+staff_router.register("nationality-gates", rule_views.StaffGateViewSet, basename="staff-nationality-gate")
+
+app_name = "ai"
+
+urlpatterns = [
+    path("meta/", ai_api.MetaView.as_view(), name="meta"),
+    # Progress of long-running work: answer packs, CVs, checks (job-queue.md).
+    path("tasks/<uuid:task_id>/", taskq_views.TaskStatusView.as_view(), name="task-status"),
+    path("tasks/<uuid:task_id>/cancel/", taskq_views.TaskCancelView.as_view(), name="task-cancel"),
+    # Evidence, public by design (principles A1): source lines, facts, freshness.
+    path("sources/<uuid:source_id>/", source_views.PublicSourceView.as_view(), name="source"),
+    re_path(
+        r"^facts/(?P<key>[a-z0-9]+(?:[._-][a-z0-9]+)*)/$", source_views.PublicFactView.as_view(), name="fact"
+    ),
+    path("trust/freshness/", source_views.FreshnessView.as_view(), name="freshness"),
+    path("fx/convert/", source_views.ConvertView.as_view(), name="fx-convert"),
+    # The candidate's own profile (docs/nasuru-ai/prd.md M0, M1).
+    path("me/", candidate_views.MeView.as_view(), name="me"),
+    path("me/profile/", candidate_views.ConfirmedProfileView.as_view(), name="me-profile"),
+    path("me/documents/", candidate_views.DocumentListView.as_view(), name="me-documents"),
+    path(
+        "me/documents/expiring/",
+        candidate_views.ExpiringDocumentsView.as_view(),
+        name="me-documents-expiring",
+    ),
+    path(
+        "me/documents/access-log/",
+        candidate_views.DocumentAccessLogView.as_view(),
+        name="me-documents-access-log",
+    ),
+    path(
+        "me/documents/<uuid:document_id>/", candidate_views.DocumentDetailView.as_view(), name="me-document"
+    ),
+    path(
+        "me/documents/<uuid:document_id>/download/",
+        candidate_views.DocumentDownloadView.as_view(),
+        name="me-document-download",
+    ),
+    # Resumable uploads and the funds checker (M5-1, M5-3).
+    path("me/uploads/", candidate_views.UploadSessionListView.as_view(), name="me-uploads"),
+    path("me/uploads/<uuid:session_id>/", candidate_views.UploadSessionView.as_view(), name="me-upload"),
+    path(
+        "me/uploads/<uuid:session_id>/chunks/<int:index>/",
+        candidate_views.UploadChunkView.as_view(),
+        name="me-upload-chunk",
+    ),
+    path(
+        "me/uploads/<uuid:session_id>/complete/",
+        candidate_views.UploadCompleteView.as_view(),
+        name="me-upload-complete",
+    ),
+    path("me/funds-checks/", candidate_views.FundsCheckListView.as_view(), name="me-funds-checks"),
+    # Data rights (D5): a copy of everything, and erasure.
+    path("me/data/exports/", candidate_views.DataExportListView.as_view(), name="me-data-exports"),
+    path(
+        "me/data/exports/<uuid:export_id>/download/",
+        candidate_views.DataExportDownloadView.as_view(),
+        name="me-data-export-download",
+    ),
+    path("me/data/erase/", candidate_views.ErasureView.as_view(), name="me-data-erase"),
+    path(
+        "me/funds-checks/<uuid:check_id>/",
+        candidate_views.FundsCheckDetailView.as_view(),
+        name="me-funds-check",
+    ),
+    path("me/facts/", candidate_views.FactListView.as_view(), name="me-facts"),
+    path("me/facts/viewed/", candidate_views.FactsViewedView.as_view(), name="me-facts-viewed"),
+    path(
+        "me/facts/confirm-viewed/",
+        candidate_views.FactsConfirmViewedView.as_view(),
+        name="me-facts-confirm-viewed",
+    ),
+    path("me/facts/<uuid:fact_id>/", candidate_views.FactDetailView.as_view(), name="me-fact"),
+    path(
+        "me/facts/<uuid:fact_id>/confirm/", candidate_views.FactConfirmView.as_view(), name="me-fact-confirm"
+    ),
+    path("me/facts/<uuid:fact_id>/reject/", candidate_views.FactRejectView.as_view(), name="me-fact-reject"),
+    path("me/questionnaire/", candidate_views.QuestionnaireView.as_view(), name="me-questionnaire"),
+    path("me/destination/", candidate_views.DestinationView.as_view(), name="me-destination"),
+    path("me/occupation/", candidate_views.OccupationView.as_view(), name="me-occupation"),
+    path(
+        "me/occupation/suggestions/",
+        candidate_views.OccupationSuggestionsView.as_view(),
+        name="me-occupation-suggestions",
+    ),
+    # Eligibility (M1-8, M1-9, M1-13, M0-4).
+    path("me/eligibility/", rule_views.EligibilityView.as_view(), name="me-eligibility"),
+    path(
+        "me/eligibility/<slug:route_code>/",
+        rule_views.EligibilityDetailView.as_view(),
+        name="me-eligibility-route",
+    ),
+    path("me/compare/", rule_views.CompareView.as_view(), name="me-compare"),
+    path("me/changes/", rule_views.ChangesView.as_view(), name="me-changes"),
+    path("me/points/<slug:scheme>/", rule_views.PointsView.as_view(), name="me-points"),
+    path("tools/points/<slug:scheme>/", rule_views.PointsToolView.as_view(), name="points-tool"),
+    # The plan (M1-11) and the family share view (M0-7).
+    path("me/plan/", pathway_views.PlanView.as_view(), name="me-plan"),
+    path("me/plan/pathways/", pathway_views.PathwaysView.as_view(), name="me-pathways"),
+    path("me/plan/todos/<uuid:todo_id>/", pathway_views.TodoView.as_view(), name="me-todo"),
+    path("me/plan/share/", pathway_views.ShareLinkView.as_view(), name="me-plan-share"),
+    path("share/<str:token>/", pathway_views.SharedPlanView.as_view(), name="shared-plan"),
+    # Subscriptions (M0-5, M0-6).
+    path("plans/", billing_views.PlansView.as_view(), name="plans"),
+    path("me/subscription/", billing_views.SubscriptionView.as_view(), name="me-subscription"),
+    path("me/subscription/checkout/", billing_views.CheckoutView.as_view(), name="me-subscription-checkout"),
+    path("me/subscription/cancel/", billing_views.CancelView.as_view(), name="me-subscription-cancel"),
+    # Verified jobs (M2-3, M2-4, M2-5).
+    path("jobs/", job_views.JobListView.as_view(), name="jobs"),
+    path("jobs/<uuid:job_id>/", job_views.JobDetailView.as_view(), name="job"),
+    path("jobs/<uuid:job_id>/save/", job_views.SaveJobView.as_view(), name="job-save"),
+    path("me/saved-jobs/", job_views.SavedJobsView.as_view(), name="me-saved-jobs"),
+    path("jobs/<uuid:job_id>/report/", job_views.JobReportView.as_view(), name="job-report"),
+    # Answer packs (M3-1–M3-7, US-301, US-305).
+    path(
+        "jobs/<uuid:job_id>/answer-pack/", answerpack_views.RequestPackView.as_view(), name="job-answer-pack"
+    ),
+    path("me/answer-packs/", answerpack_views.PackListView.as_view(), name="me-answer-packs"),
+    path("me/answer-packs/<uuid:pack_id>/", answerpack_views.PackDetailView.as_view(), name="me-answer-pack"),
+    path(
+        "me/answer-packs/<uuid:pack_id>/answers/<uuid:answer_id>/",
+        answerpack_views.AnswerView.as_view(),
+        name="me-answer-pack-answer",
+    ),
+    # Interview practice (M5-7).
+    path("me/coaching/sessions/", coaching_views.SessionListView.as_view(), name="me-coaching-sessions"),
+    path(
+        "me/coaching/sessions/<uuid:session_id>/",
+        coaching_views.SessionView.as_view(),
+        name="me-coaching-session",
+    ),
+    path(
+        "me/coaching/sessions/<uuid:session_id>/answers/",
+        coaching_views.AnswerView.as_view(),
+        name="me-coaching-answer",
+    ),
+    # Guidance (M5-2, M5-8, M5-10–M5-12).
+    path("guide/ask/", guidance_views.AskView.as_view(), name="guide-ask"),
+    path("guide/answers/<uuid:answer_id>/", guidance_views.AnswerView.as_view(), name="guide-answer"),
+    path("guide/fees/", guidance_views.FeesView.as_view(), name="guide-fees"),
+    path("guide/credentials/", guidance_views.CredentialGuideSearchView.as_view(), name="guide-credentials"),
+    path(
+        "guide/credentials/<uuid:guide_id>/letter/",
+        guidance_views.CredentialLetterView.as_view(),
+        name="guide-credential-letter",
+    ),
+    path("guide/arrival/", guidance_views.ArrivalView.as_view(), name="guide-arrival"),
+    path("me/checklists/<slug:route_code>/", guidance_views.ChecklistView.as_view(), name="me-checklist"),
+    path(
+        "me/credential-requests/",
+        guidance_views.CredentialRequestListView.as_view(),
+        name="me-credential-requests",
+    ),
+    path(
+        "me/credential-requests/<uuid:request_id>/",
+        guidance_views.CredentialRequestView.as_view(),
+        name="me-credential-request",
+    ),
+    path("me/arrival/<uuid:item_id>/", guidance_views.ArrivalItemView.as_view(), name="me-arrival-item"),
+    # The application board (M5-4, M5-5, M4-6).
+    path("me/applications/", tracking_views.BoardView.as_view(), name="me-applications"),
+    path("me/applications/<uuid:card_id>/", tracking_views.CardView.as_view(), name="me-application"),
+    path(
+        "me/applications/<uuid:card_id>/move/", tracking_views.MoveView.as_view(), name="me-application-move"
+    ),
+    re_path(
+        r"^me/applications/(?P<card_id>[0-9a-f-]{36})/suggestions/(?P<suggestion_id>[0-9a-f-]{36})/(?P<decision>accept|dismiss)/$",
+        tracking_views.SuggestionView.as_view(),
+        name="me-application-suggestion",
+    ),
+    # Notification settings and push devices (B15).
+    path(
+        "me/notifications/preferences/",
+        notify_views.NotifyPreferencesView.as_view(),
+        name="me-notify-preferences",
+    ),
+    path("me/devices/", notify_views.DeviceListView.as_view(), name="me-devices"),
+    path("me/devices/<uuid:device_id>/", notify_views.DeviceDetailView.as_view(), name="me-device"),
+    # Study: programmes you can get into, by total cost; scholarships (M4-1–M4-5).
+    path("study/programmes/", catalogue_views.ProgrammeSearchView.as_view(), name="study-programmes"),
+    path(
+        "study/programmes/<uuid:programme_id>/",
+        catalogue_views.ProgrammeDetailView.as_view(),
+        name="study-programme",
+    ),
+    path("study/scholarships/", catalogue_views.ScholarshipSearchView.as_view(), name="study-scholarships"),
+    path("me/grade/", catalogue_views.GradeView.as_view(), name="me-grade"),
+    # The browser extension (M3-9): pairing from a signed-in session, then
+    # endpoints that accept only the extension's scoped token.
+    path(
+        "me/extension/pairing-code/",
+        answerpack_views.PairingCodeView.as_view(),
+        name="me-extension-pairing-code",
+    ),
+    path(
+        "me/extension/tokens/", answerpack_views.ExtensionTokenListView.as_view(), name="me-extension-tokens"
+    ),
+    path(
+        "me/extension/tokens/<uuid:token_id>/",
+        answerpack_views.ExtensionTokenView.as_view(),
+        name="me-extension-token",
+    ),
+    path("extension/pair/", answerpack_views.ExtensionPairView.as_view(), name="extension-pair"),
+    path("extension/me/", answerpack_views.ExtensionMeView.as_view(), name="extension-me"),
+    path("extension/packs/", answerpack_views.ExtensionPacksView.as_view(), name="extension-packs"),
+    path(
+        "extension/packs/<uuid:pack_id>/", answerpack_views.ExtensionPackView.as_view(), name="extension-pack"
+    ),
+    path("extension/match/", answerpack_views.ExtensionMatchView.as_view(), name="extension-match"),
+    # CVs and cover letters in each country's format (M3-8, US-303).
+    path(
+        "me/generated-documents/",
+        answerpack_views.GeneratedDocumentListView.as_view(),
+        name="me-generated-documents",
+    ),
+    path(
+        "me/generated-documents/<uuid:document_id>/",
+        answerpack_views.GeneratedDocumentDetailView.as_view(),
+        name="me-generated-document",
+    ),
+    path(
+        "me/generated-documents/<uuid:document_id>/download/",
+        answerpack_views.GeneratedDocumentDownloadView.as_view(),
+        name="me-generated-document-download",
+    ),
+    # The offer and CoS checker (M2-9) and the public scam list (M2-10).
+    path("checks/offers/", job_views.OfferCheckListView.as_view(), name="offer-checks"),
+    path("checks/offers/<uuid:check_id>/", job_views.OfferCheckDetailView.as_view(), name="offer-check"),
+    path(
+        "checks/offers/<uuid:check_id>/report/",
+        job_views.OfferCheckReportView.as_view(),
+        name="offer-check-report",
+    ),
+    path("scams/", job_views.PublicScamListView.as_view(), name="scams"),
+    path("routes/", rule_views.RouteListView.as_view(), name="routes"),
+    path("routes/<slug:route_code>/", rule_views.RouteDetailView.as_view(), name="route"),
+    path("staff/rule-variables/", rule_views.StaffVariablesView.as_view(), name="staff-rule-variables"),
+    path("occupations/search/", candidate_views.OccupationSearchView.as_view(), name="occupation-search"),
+    path("staff/freshness/", source_views.StaffFreshnessView.as_view(), name="staff-freshness"),
+    # The staff console's operations (B20).
+    path("staff/overview/", ops_views.OverviewView.as_view(), name="staff-overview"),
+    path("staff/ats-health/", ops_views.AtsHealthView.as_view(), name="staff-ats-health"),
+    path("staff/task-queue/", ops_views.TaskQueueView.as_view(), name="staff-task-queue"),
+    path("staff/task-queue/replay/", ops_views.TaskReplayView.as_view(), name="staff-task-replay"),
+    path("staff/candidates/", ops_views.CandidateSearchView.as_view(), name="staff-candidates"),
+    path(
+        "staff/candidates/<uuid:candidate_id>/",
+        ops_views.CandidateSupportView.as_view(),
+        name="staff-candidate",
+    ),
+    path(
+        "staff/candidates/<uuid:candidate_id>/documents/<uuid:document_id>/open/",
+        ops_views.CandidateDocumentOpenView.as_view(),
+        name="staff-candidate-document",
+    ),
+    path(
+        "staff/candidates/<uuid:candidate_id>/recompute/",
+        ops_views.CandidateRecomputeView.as_view(),
+        name="staff-candidate-recompute",
+    ),
+    path(
+        "staff/candidates/<uuid:candidate_id>/extend/",
+        ops_views.CandidateExtendView.as_view(),
+        name="staff-candidate-extend",
+    ),
+    path("staff/", include(staff_router.urls)),
+]

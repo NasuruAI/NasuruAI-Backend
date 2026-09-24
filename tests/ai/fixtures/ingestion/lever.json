@@ -1,0 +1,25 @@
+[
+  {
+    "id": "a1b2c3",
+    "text": "Senior Software Engineer",
+    "categories": {"location": "Berlin", "allLocations": ["Berlin", "Munich"], "team": "Platform", "commitment": "Full-time"},
+    "country": "DE",
+    "workplaceType": "hybrid",
+    "hostedUrl": "https://jobs.lever.co/acme/a1b2c3",
+    "applyUrl": "https://jobs.lever.co/acme/a1b2c3/apply",
+    "createdAt": 1756684800000,
+    "descriptionPlain": "Build the platform.",
+    "description": "<p>Build the platform.</p>",
+    "salaryRange": {"min": 65000, "max": 85000, "currency": "eur", "interval": "per-year-salary"}
+  },
+  {
+    "id": "d4e5f6",
+    "text": "Support Specialist",
+    "categories": {"location": "Anywhere"},
+    "workplaceType": "remote",
+    "hostedUrl": "https://jobs.lever.co/acme/d4e5f6",
+    "applyUrl": "https://jobs.lever.co/acme/d4e5f6/apply",
+    "createdAt": 1756684800000,
+    "descriptionPlain": "Help customers."
+  }
+]

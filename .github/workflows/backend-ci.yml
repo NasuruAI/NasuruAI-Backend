@@ -1,0 +1,375 @@
+# Backend CI: the gate every change passes before it can merge.
+#
+# Branch protection requires exactly one check, `ci-passed`, which fails if
+# any job below failed, was cancelled or was skipped.
+#
+# Runbook and the reasoning behind each gate: docs/ci.md.
+
+name: Backend CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+# Least privilege: nothing in this workflow writes to the repository.
+permissions:
+  contents: read
+
+# A new push to a pull request supersedes the run in flight. Runs on main are
+# never cancelled: each one is the record of what was merged.
+concurrency:
+  group: backend-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.11.16"         # the same uv the Dockerfile uses
+  PYTHON_VERSION: "3.13"
+  UV_LOCKED: "1"                # every uv command fails if uv.lock is stale
+  FORCE_COLOR: "1"
+  PYTHONUNBUFFERED: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: Lint, format and lockfile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: uv.lock matches pyproject.toml
+        run: uv lock --check
+      - name: Install
+        run: uv sync --all-groups
+      - name: ruff check
+        run: uv run ruff check --output-format=github .
+      - name: ruff format
+        run: uv run ruff format --check --diff .
+      - name: Byte-compile every module
+        # Catches a syntax error in a file no test imports.
+        run: uv run python -m compileall -q -x '/(\.venv|node_modules)/' apps config tests
+      - name: actionlint
+        run: >
+          docker run --rm -v "$PWD:/repo" -w /repo
+          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          -color
+
+  django-checks:
+    name: Django deploy checks and API schema
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Production settings, so `check --deploy` judges what is deployed:
+      # DEBUG off, HTTPS-only cookies, HSTS, no mock payments.
+      ENVIRONMENT: production
+      DJANGO_DEBUG: "False"
+      DJANGO_ALLOWED_HOSTS: api.nasuru.example
+      CORS_ALLOWED_ORIGINS: https://nasuru.example
+      PAYMENTS_MOCK_MODE: "False"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --all-groups
+      - name: Generate throwaway secrets
+        run: |
+          secret="$(uv run python -c 'import secrets; print(secrets.token_urlsafe(64))')"
+          fernet="$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          vault="$(uv run python -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())')"
+          for value in "$secret" "$fernet" "$vault"; do echo "::add-mask::$value"; done
+          {
+            echo "DJANGO_SECRET_KEY=$secret"
+            echo "FIELD_ENCRYPTION_KEY=$fernet"
+            echo "VAULT_MASTER_KEY=$vault"
+          } >> "$GITHUB_ENV"
+      - name: manage.py check --deploy (warnings fail the build)
+        run: uv run python manage.py check --deploy --fail-level WARNING
+      - name: OpenAPI schema is valid and warning-free
+        run: uv run python manage.py spectacular --validate --fail-on-warn --file openapi.yaml
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: openapi-schema
+          path: openapi.yaml
+          retention-days: 14
+
+  migrations:
+    name: Migrations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: nasuru
+          POSTGRES_USER: nasuru
+          POSTGRES_PASSWORD: nasuru
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nasuru" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://nasuru:nasuru@localhost:5432/nasuru
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --all-groups
+      - name: No model change is missing a migration
+        run: uv run python manage.py makemigrations --check --dry-run
+      - name: Every migration applies to an empty database
+        run: uv run python manage.py migrate --no-input
+      - name: Nothing left unapplied
+        run: uv run python manage.py migrate --check
+
+  tests:
+    name: Tests and coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services: &services
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: nasuru
+          POSTGRES_USER: nasuru
+          POSTGRES_PASSWORD: nasuru
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nasuru" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env: &test-env
+      DATABASE_URL: postgres://nasuru:nasuru@localhost:5432/nasuru
+      REDIS_URL: redis://localhost:6379/0
+      # Tests run with the development settings they are written against;
+      # production settings are judged by the django-checks job.
+      ENVIRONMENT: test
+      DJANGO_DEBUG: "True"
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --all-groups
+      - name: Field encryption key
+        run: |
+          key="$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          echo "::add-mask::$key"
+          echo "FIELD_ENCRYPTION_KEY=$key" >> "$GITHUB_ENV"
+      - name: pytest
+        # A naive datetime reaching the ORM is a RuntimeWarning in Django; here
+        # it is a failure, because it is a wrong answer near midnight.
+        run: >
+          uv run pytest --create-db -ra --durations=20
+          -W error::RuntimeWarning
+          --cov --cov-report=xml --cov-report=term
+          --junitxml=junit.xml
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f .coverage ]; then
+            { echo "### Backend coverage"; uv run coverage report --format=markdown; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: test-results
+          path: |
+            junit.xml
+            coverage.xml
+          retention-days: 14
+
+  tests-shuffled:
+    name: Tests in shuffled order
+    # A test that passes only in file order depends on state another test left
+    # behind. The seed is in the log header; rerun with the same TEST_SEED to
+    # reproduce a failure exactly.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services: *services
+    env:
+      DATABASE_URL: postgres://nasuru:nasuru@localhost:5432/nasuru
+      REDIS_URL: redis://localhost:6379/0
+      ENVIRONMENT: test
+      DJANGO_DEBUG: "True"
+      TZ: UTC
+      TEST_ORDER: shuffle
+      TEST_SEED: ${{ github.run_id }}
+      PYTHONPATH: tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --all-groups
+      - name: Field encryption key
+        run: |
+          key="$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          echo "::add-mask::$key"
+          echo "FIELD_ENCRYPTION_KEY=$key" >> "$GITHUB_ENV"
+      - name: pytest (shuffled)
+        run: uv run pytest --create-db -ra -p scenario_plugin -W error::RuntimeWarning
+
+  concurrency:
+    name: Concurrency tests, repeated
+    # Race tests with real threads and real commits. One green run proves
+    # little; three in a row on a fresh database is the bar.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services: *services
+    env: *test-env
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --all-groups
+      - name: Field encryption key
+        run: |
+          key="$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          echo "::add-mask::$key"
+          echo "FIELD_ENCRYPTION_KEY=$key" >> "$GITHUB_ENV"
+      - name: pytest -m concurrency, three times
+        run: |
+          for run in 1 2 3; do
+            echo "::group::run $run"
+            uv run pytest -m concurrency --create-db -ra
+            echo "::endgroup::"
+          done
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: nasuru
+          POSTGRES_USER: nasuru
+          POSTGRES_PASSWORD: nasuru
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nasuru" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env:
+      IMAGE: nasuru-backend:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+      - name: Production settings for the container
+        run: |
+          secret="$(python3 -c 'import secrets; print(secrets.token_urlsafe(64))')"
+          echo "::add-mask::$secret"
+          cat > "$RUNNER_TEMP/prod.env" <<EOF
+          ENVIRONMENT=production
+          DJANGO_DEBUG=False
+          DJANGO_SECRET_KEY=$secret
+          DJANGO_ALLOWED_HOSTS=localhost,api.nasuru.example
+          DATABASE_URL=postgres://nasuru:nasuru@localhost:5432/nasuru
+          PAYMENTS_MOCK_MODE=False
+          EOF
+      - name: Runs as a non-root user
+        run: test "$(docker run --rm "$IMAGE" id -u)" = "1000"
+      - name: No secrets or dev files baked in
+        run: |
+          docker run --rm "$IMAGE" sh -c '
+            for path in .env .venv .git; do
+              if [ -e "/app/$path" ]; then echo "/app/$path is in the image"; exit 1; fi
+            done'
+      - name: No development dependencies installed
+        run: |
+          if docker run --rm "$IMAGE" python -c 'import pytest' 2>/dev/null; then
+            echo "pytest is installed in the production image"; exit 1
+          fi
+      - name: check --deploy inside the image
+        run: >
+          docker run --rm --env-file "$RUNNER_TEMP/prod.env" "$IMAGE"
+          python manage.py check --deploy --fail-level WARNING
+      - name: Boots and answers /health/
+        run: |
+          docker run --rm --network host --env-file "$RUNNER_TEMP/prod.env" "$IMAGE" python manage.py migrate --no-input
+          docker run -d --name backend --network host --env-file "$RUNNER_TEMP/prod.env" "$IMAGE"
+          for _ in $(seq 1 30); do
+            # The proxy terminates TLS in production; say so, or DEBUG=False redirects to https.
+            if curl -fsS -H 'X-Forwarded-Proto: https' http://localhost:8000/health/; then exit 0; fi
+            sleep 2
+          done
+          docker logs backend
+          exit 1
+
+  ci-passed:
+    name: ci-passed
+    # The one required status check. Every job runs on every change, so
+    # anything but success (failed, cancelled or skipped) fails it.
+    if: always()
+    needs: [lint, django-checks, migrations, tests, tests-shuffled, concurrency, docker]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success) ;;
+              *) echo "::error::a required backend job ended with '$result'"; exit 1 ;;
+            esac
+          done

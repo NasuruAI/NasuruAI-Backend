@@ -1,0 +1,35 @@
+# Secrets - never commit. Losing FIELD_ENCRYPTION_KEY or VAULT_MASTER_KEY makes
+# stored credentials and documents unrecoverable: back them up in a secret
+# manager, not here.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+junit.xml
+openapi.yaml
+
+# Django
+staticfiles/
+media/
+*.log
+*.sqlite3
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

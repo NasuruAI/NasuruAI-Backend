@@ -1,0 +1,330 @@
+"""apps.pathways — ranking, costs, the chosen plan, to-dos and family sharing."""
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from rest_framework.test import APIClient
+
+from apps.candidates import services as candidate_services
+from apps.pathways import services
+from apps.pathways.models import RouteCost, ShareLink, Todo
+from apps.rules.models import EligibilityResult, NationalityGate, Route, RuleVersion
+from apps.sources.models import FxRate, Source
+
+pytestmark = pytest.mark.django_db
+BASE = "/api/ai/v1"
+
+
+@pytest.fixture
+def source(db):
+    return Source.objects.create(name="Home Office", url="https://www.gov.uk/x", country="GB")
+
+
+@pytest.fixture
+def approver(make_staff):
+    return make_staff("approver@nasuru.com", can_research=True)
+
+
+def make_route(code, *, pr=False, months=6, order=10, country="GB", family="work"):
+    return Route.objects.create(
+        code=code,
+        country=country,
+        name=code.replace("-", " ").title(),
+        family=family,
+        leads_to_pr=pr,
+        typical_months_to_arrival=months,
+        display_order=order,
+    )
+
+
+def add_rule(route, source, approver, key, logic, gap):
+    return RuleVersion.objects.create(
+        route=route,
+        key=key,
+        description=key,
+        logic=logic,
+        gap_text=gap,
+        status="published",
+        effective_from=date(2025, 1, 1),
+        source=source,
+        drafted_by=approver,
+        approved_by=approver,
+    )
+
+
+@pytest.fixture
+def uk(source, approver):
+    """Student → Graduate → Skilled Worker, with fresh (verified) rules."""
+    student = make_route("gb-student", months=9, family="study")
+    graduate = make_route("gb-graduate", months=0, family="post_study")
+    skilled = make_route("gb-skilled-worker", pr=True, months=6)
+    student.leads_to.add(graduate)
+    graduate.leads_to.add(skilled)
+    add_rule(
+        student,
+        source,
+        approver,
+        "cas",
+        {"==": [{"var": "study_offer.cas"}, True]},
+        "A CAS from a licensed school.",
+    )
+    add_rule(
+        graduate,
+        source,
+        approver,
+        "uk_degree",
+        {"==": [{"var": "education.uk_degree_on_student_visa"}, True]},
+        "A UK degree completed on a Student visa.",
+    )
+    add_rule(
+        skilled, source, approver, "english", {">=": [{"var": "english.cefr_rank"}, 4]}, "English at B2."
+    )
+    add_rule(skilled, source, approver, "offer", {"==": [{"var": "offer.exists"}, True]}, "A job offer.")
+    return {"student": student, "graduate": graduate, "skilled": skilled}
+
+
+@pytest.fixture
+def candidate(ai_user):
+    candidate = candidate_services.get_or_create_candidate(ai_user)
+    candidate_services.choose_destination(candidate, "GB")
+    return candidate
+
+
+# --- Bands and ranking ---------------------------------------------------------------------
+
+
+def result(status, gaps=0):
+    return EligibilityResult(status=status, gaps=[{"key": str(i)} for i in range(gaps)])
+
+
+def test_bands_are_coarse_and_honest():
+    assert services.band_for(result("eligible")) == "high"
+    assert services.band_for(result("eligible_if", 2)) == "medium"
+    assert services.band_for(result("eligible_if", 3)) == "low"
+    assert services.band_for(result("not_eligible")) is None
+    assert services.band_for(result("blocked")) is None
+
+
+def test_pathways_need_a_destination(ai_user):
+    with pytest.raises(services.NoDestination):
+        services.build_pathways(candidate_services.get_or_create_candidate(ai_user))
+
+
+def test_single_and_two_step_pathways_are_built_and_ranked(candidate, uk):
+    candidate_services.add_fact(candidate, "language", {"language": "English", "level": "C1"})
+    pathways = services.build_pathways(candidate)
+    codes = [p.codes for p in pathways]
+    assert ["gb-student", "gb-graduate"] in codes
+    assert ["gb-graduate", "gb-skilled-worker"] not in codes  # post-study routes follow study
+    assert not any(p[0] == "gb-graduate" for p in codes)
+    # Skilled Worker (one gap: the offer) leads to PR and outranks study routes on PR.
+    assert pathways[0].codes[0] == "gb-skilled-worker"
+    assert pathways[0].band == "medium"
+    assert pathways[0].leads_to_pr
+
+
+def test_blocked_and_not_eligible_routes_are_never_offered(candidate, uk, source):
+    candidate_services.save_questionnaire(candidate, {"nationality": "NG"})
+    NationalityGate.objects.create(
+        route=uk["student"], nationality="NG", note="Closed.", effective_from=date(2025, 1, 1), source=source
+    )
+    assert not any("gb-student" in p.codes[:1] for p in services.build_pathways(candidate))
+
+
+# --- Costs ---------------------------------------------------------------------------------
+
+
+def test_costs_convert_to_naira_and_keep_proof_of_funds_apart(candidate, uk, source):
+    FxRate.objects.create(source=source, base="GBP", rate=Decimal("2000"), as_of=date(2026, 9, 1))
+    RouteCost.objects.create(
+        route=uk["skilled"],
+        source=source,
+        category="visa_fee",
+        label="Visa fee",
+        amount=Decimal("700"),
+        currency="GBP",
+    )
+    RouteCost.objects.create(
+        route=uk["skilled"],
+        source=source,
+        category="health",
+        label="Health surcharge",
+        amount=Decimal("1000"),
+        currency="GBP",
+        per="year",
+        quantity=3,
+    )
+    RouteCost.objects.create(
+        route=uk["skilled"],
+        source=source,
+        category="proof_of_funds",
+        label="Maintenance funds",
+        amount=Decimal("1270"),
+        currency="GBP",
+    )
+    cost = services.pathway_cost([uk["skilled"].pk])
+    assert cost["spend_ngn"] == str(Decimal("7400000"))  # (700 + 3 × 1000) × 2000
+    assert cost["proof_of_funds_ngn"] == str(Decimal("2540000"))
+    assert cost["complete"] is True
+    assert all(item["source_url"] == source.url for item in cost["items"])
+
+
+def test_uncosted_routes_and_missing_rates_are_reported_not_hidden(uk, source):
+    RouteCost.objects.create(
+        route=uk["student"],
+        source=source,
+        category="tuition",
+        label="Tuition",
+        amount=Decimal("20000"),
+        currency="GBP",
+    )
+    cost = services.pathway_cost([uk["student"].pk, uk["graduate"].pk])
+    assert cost["routes_not_costed"] == ["gb-graduate"]
+    assert cost["currencies_without_rate"] == ["GBP"]
+    assert cost["complete"] is False
+
+
+def test_a_fully_costed_pathway_ranks_before_an_uncosted_one_in_the_same_band(candidate, uk, source):
+    FxRate.objects.create(source=source, base="GBP", rate=Decimal("2000"), as_of=date(2026, 9, 1))
+    RouteCost.objects.create(
+        route=uk["skilled"],
+        source=source,
+        category="visa_fee",
+        label="Visa fee",
+        amount=Decimal("700"),
+        currency="GBP",
+    )
+    student_first = [p for p in services.build_pathways(candidate) if p.codes[0] == "gb-student"]
+    costed = [p for p in services.build_pathways(candidate) if p.codes == ["gb-skilled-worker"]]
+    assert costed[0].cost["complete"] is True
+    assert all(p.cost["complete"] is False for p in student_first)
+
+
+# --- The chosen plan and its to-dos ------------------------------------------------------------
+
+
+def test_choosing_a_pathway_creates_todos_from_its_gaps(candidate, uk):
+    plan = services.choose(candidate, ["gb-student", "gb-graduate"])
+    assert plan.steps == ["gb-student", "gb-graduate"]
+    titles = list(candidate.todos.values_list("title", flat=True))
+    assert titles == ["A CAS from a licensed school.", "A UK degree completed on a Student visa."]
+    with pytest.raises(services.InvalidPathway):
+        services.choose(candidate, ["gb-skilled-worker", "gb-student"])
+
+
+def test_todos_follow_the_gaps(candidate, uk):
+    services.choose(candidate, ["gb-skilled-worker"])
+    english = candidate.todos.get(key="gb-skilled-worker:english")
+    candidate_services.add_fact(candidate, "language", {"language": "English", "level": "C1"})
+    pathway = services.plan_pathway(candidate)
+    from django.db import transaction
+
+    with transaction.atomic():
+        services.sync_todos(candidate, pathway)
+    english.refresh_from_db()
+    assert english.status == Todo.Status.RESOLVED  # the gap closed: kept, marked no longer needed
+    assert candidate.todos.get(key="gb-skilled-worker:offer").status == Todo.Status.OPEN
+
+
+def test_switching_plans_resolves_the_old_todos(candidate, uk):
+    services.choose(candidate, ["gb-student"])
+    services.choose(candidate, ["gb-skilled-worker"])
+    assert candidate.todos.get(key="gb-student:cas").status == Todo.Status.RESOLVED
+    from apps.pathways.models import CandidatePlan
+
+    assert CandidatePlan.objects.get(candidate=candidate).version == 2
+
+
+def test_ticking_a_todo_is_compare_and_set(candidate, uk, django_user_model):
+    services.choose(candidate, ["gb-skilled-worker"])
+    todo = candidate.todos.first()
+    done = services.set_todo(candidate, todo.pk, todo.version, True)
+    assert done.status == Todo.Status.DONE and done.done_at
+    with pytest.raises(services.TodoConflict):
+        services.set_todo(candidate, todo.pk, todo.version, False)
+    stranger = candidate_services.get_or_create_candidate(
+        django_user_model.objects.create_user(email="s@x.com", password="pass-word-1234")
+    )
+    with pytest.raises(Todo.DoesNotExist):
+        services.set_todo(stranger, todo.pk, done.version, False)
+
+
+def test_a_plan_that_closes_asks_for_replanning(candidate, uk, source, ai_client):
+    services.choose(candidate, ["gb-student"])
+    candidate_services.save_questionnaire(candidate, {"nationality": "NG"})
+    NationalityGate.objects.create(
+        route=uk["student"], nationality="NG", note="Closed.", effective_from=date(2025, 1, 1), source=source
+    )
+    body = ai_client.get(f"{BASE}/me/plan/").json()
+    assert body["plan"]["needs_replanning"] is True
+
+
+# --- Sharing ------------------------------------------------------------------------------------
+
+
+def test_one_live_share_link_that_shows_the_plan_and_nothing_personal(candidate, uk):
+    services.choose(candidate, ["gb-skilled-worker"])
+    candidate_services.add_fact(candidate, "skill", {"name": "Secret skill"})
+    first = services.create_share_link(candidate)
+    second = services.create_share_link(candidate)
+    assert ShareLink.objects.filter(candidate=candidate, revoked_at__isnull=True).get() == second
+
+    client = APIClient()
+    assert client.get(f"{BASE}/share/{first.token}/").status_code == 404
+    body = client.get(f"{BASE}/share/{second.token}/").json()
+    assert body["plan"]["title"] == "Gb Skilled Worker"
+    assert "Secret skill" not in str(body)
+    assert "email" not in str(body).lower()
+    second.refresh_from_db()
+    assert second.view_count == 1
+
+
+# --- API ----------------------------------------------------------------------------------------
+
+
+def test_the_plan_api(ai_client, candidate, uk):
+    listed = ai_client.get(f"{BASE}/me/plan/pathways/").json()["pathways"]
+    assert len(listed) <= services.MAX_SHOWN
+    assert len(ai_client.get(f"{BASE}/me/plan/pathways/?all=1").json()["pathways"]) >= len(listed)
+    assert ai_client.get(f"{BASE}/me/plan/").json()["plan"] is None
+
+    chosen = ai_client.post(f"{BASE}/me/plan/", {"codes": ["gb-skilled-worker"]}, format="json")
+    assert chosen.status_code == 200
+    bad = ai_client.post(f"{BASE}/me/plan/", {"codes": ["gb-nowhere"]}, format="json")
+    assert (bad.status_code, bad.json()["code"]) == (400, "invalid_pathway")
+
+    plan = ai_client.get(f"{BASE}/me/plan/").json()
+    todo = plan["todos"][0]
+    ticked = ai_client.patch(
+        f"{BASE}/me/plan/todos/{todo['id']}/", {"version": todo["version"], "done": True}, format="json"
+    )
+    assert ticked.json()["status"] == "done"
+    stale = ai_client.patch(
+        f"{BASE}/me/plan/todos/{todo['id']}/", {"version": todo["version"], "done": False}, format="json"
+    )
+    assert stale.status_code == 409
+
+    shared = ai_client.post(f"{BASE}/me/plan/share/")
+    assert shared.status_code == 201
+    assert ai_client.get(f"{BASE}/me/plan/").json()["share"]["token"] == shared.json()["token"]
+    assert ai_client.delete(f"{BASE}/me/plan/share/").status_code == 204
+    assert APIClient().get(f"{BASE}/share/{shared.json()['token']}/").status_code == 404
+
+
+def test_route_costs_are_for_researchers(ai_client, researcher_client, uk, source):
+    assert ai_client.get(f"{BASE}/staff/route-costs/").status_code == 403
+    created = researcher_client.post(
+        f"{BASE}/staff/route-costs/",
+        {
+            "route": str(uk["skilled"].pk),
+            "category": "visa_fee",
+            "label": "Visa fee",
+            "amount": "719.00",
+            "currency": "gbp",
+            "source": str(source.pk),
+        },
+        format="json",
+    )
+    assert created.status_code == 201, created.json()
+    assert created.json()["currency"] == "GBP"

@@ -1,0 +1,127 @@
+[project]
+name = "nasuru-backend"
+version = "0.1.0"
+description = "Lead intake, onboarding, document checklists, payments and referrals for an international student recruitment agency."
+requires-python = "==3.13.*"
+
+# Pinned exactly, and resolved into uv.lock. The lock file is what CI and the
+# Docker build install from, so a deploy cannot pick up a different transitive
+# dependency from the one that was tested.
+dependencies = [
+    # --- Core ---
+    "Django==5.2.6",
+    "djangorestframework==3.16.1",
+    "django-environ==0.12.0",
+    "psycopg[binary]==3.2.9",
+    "django-cors-headers==4.7.0",
+    # --- Auth ---
+    "djangorestframework-simplejwt==5.5.1",
+    "django-otp==1.6.1",              # TOTP for staff and the Django admin
+    "qrcode==8.2",                    # TOTP enrolment QR codes
+    # --- Async / queue ---
+    "celery==5.5.3",
+    "redis==6.4.0",
+    "django-celery-beat==2.8.1",      # periodic reconciliation jobs
+    "django-celery-results==2.6.0",
+    # --- HTTP ---
+    # Gateway API calls (Paystack / Flutterwave), and the WhatsApp Cloud API
+    # and Telegram Bot API notification channels.
+    "requests==2.32.5",
+    # --- Storage: Cloudflare R2 ---
+    # R2 exposes the S3 API, so these are how Django reaches it. There is no
+    # AWS dependency and no AWS account involved — the S3 protocol is simply
+    # what R2 speaks, and no non-S3 client for it exists.
+    "django-storages[s3]==1.14.6",
+    "boto3==1.40.24",
+    "Pillow==11.3.0",                 # school logos / image uploads
+    # --- Blog ---
+    # Post bodies are authored in Markdown and rendered server-side, so the
+    # published HTML is produced once, by one code path, and sanitised before
+    # it is ever stored — the frontend never trusts a body it did not get from
+    # this pipeline.
+    "markdown-it-py==3.0.0",
+    "linkify-it-py==2.0.3",          # turns a pasted bare URL into a link
+    "nh3==0.2.21",                    # Ammonia bindings: HTML sanitiser
+    # Claude drafts outlines, bodies and search metadata for the editorial
+    # team. Optional at runtime: without ANTHROPIC_API_KEY the composer still
+    # works, it just has no assist.
+    "anthropic==0.75.0",
+    # --- Security / ops ---
+    "cryptography==45.0.6",           # gateway key encryption at rest
+    "django-ratelimit==4.1.0",
+    "django-filter==25.1",
+    "drf-spectacular==0.28.0",        # OpenAPI schema for the Next.js client
+    "gunicorn==23.0.0",
+    "whitenoise==6.9.0",
+    "sentry-sdk==2.35.0",
+    "pgvector==0.5.0",                # vector similarity for job fit (B9)
+    # CVs and cover letters (B12). Both pure Python: no system libraries to
+    # install, which WeasyPrint would need on Windows and in the image.
+    "python-docx==1.2.0",
+    "reportlab==5.0.1",
+]
+
+[dependency-groups]
+# Installed by `uv sync` locally, excluded from the image by `--no-dev`.
+dev = [
+    "pytest==8.4.1",
+    "pytest-django==4.11.1",
+    "factory-boy==3.3.3",
+    "ruff==0.12.11",
+    "pytest-cov==7.1.0",              # coverage gate in CI
+]
+
+# There is no package to build here — this is an application, not a library —
+# so uv is told not to try.
+[tool.uv]
+package = false
+
+# ---------------------------------------------------------------------------
+# Tooling. Kept here rather than in ruff.toml and pytest.ini so there is one
+# file to look in for how this project is configured.
+# ---------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "I", "UP", "B", "DJ",
+    "DTZ",    # naive datetimes and date.today(): wrong day near midnight in any zone but the server's
+    "T20",    # print() left in; use logging
+    "C4", "PIE", "ISC", "PGH",
+    "G", "LOG",  # logging calls that format eagerly or misuse the API
+    "ASYNC",
+    "RET501", "RET502", "RET503",  # inconsistent returns
+]
+# UP038: isinstance((int, float)) is idiomatic and reads better than a union here.
+ignore = ["E501", "B008", "UP038"]
+
+[tool.ruff.lint.per-file-ignores]
+"*/migrations/*" = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+python_files = ["test_*.py"]
+addopts = "-q --strict-markers --reuse-db"
+testpaths = ["tests"]
+markers = [
+    "concurrency: real-Postgres race tests with threads; run with `make test-concurrency`",
+]
+
+# Coverage is a CI gate (.github/workflows/backend-ci.yml). Application code
+# only: migrations are generated and tests measure themselves.
+[tool.coverage.run]
+source = ["apps", "config"]
+omit = ["*/migrations/*", "*/tests/*", "config/asgi.py", "config/wsgi.py"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = false
+skip_covered = true
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "pragma: no cover",
+]

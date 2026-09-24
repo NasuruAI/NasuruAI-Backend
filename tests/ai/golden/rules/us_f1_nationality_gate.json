@@ -1,0 +1,29 @@
+{
+  "description": "US F-1: the nationality gate is checked before any rule; a second, ungated nationality keeps the route open.",
+  "today": "2026-09-23",
+  "route": {"code": "us-f1", "country": "US"},
+  "rules": [
+    {"key": "i20", "logic": {"==": [{"var": "study_offer.i20"}, true]}, "gap_text": "An I-20 from a SEVP-certified school."}
+  ],
+  "gates": [
+    {"nationality": "NG", "effect": "blocked", "note": "F, M and J visas are suspended for Nigerian nationals.",
+     "effective_from": "2026-01-01"}
+  ],
+  "cases": [
+    {
+      "name": "a Nigerian is blocked even with an I-20",
+      "context": {"nationality": "NG", "nationalities": ["NG"], "study_offer": {"i20": true}},
+      "expected": {"status": "blocked", "gap_keys": [], "reasons": ["F, M and J visas are suspended for Nigerian nationals."]}
+    },
+    {
+      "name": "a Nigerian-British dual national is not blocked",
+      "context": {"nationality": "NG", "nationalities": ["NG", "GB"], "study_offer": {"i20": true}},
+      "expected": {"status": "eligible", "gap_keys": []}
+    },
+    {
+      "name": "a Ghanaian without an I-20 yet: eligible if",
+      "context": {"nationality": "GH", "nationalities": ["GH"]},
+      "expected": {"status": "eligible_if", "gap_keys": ["i20"]}
+    }
+  ]
+}

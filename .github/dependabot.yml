@@ -1,0 +1,49 @@
+# Dependency updates for the backend. Every update is a pull request, so it
+# runs through Backend CI like any other change: nothing merges untested.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Lagos
+    open-pull-requests-limit: 10
+    labels: [dependencies, backend]
+    commit-message:
+      prefix: "deps(backend)"
+    groups:
+      # Tooling moves together and never ships in the image.
+      dev-tools:
+        dependency-type: development
+      # Minor and patch runtime updates in one weekly batch; majors arrive
+      # alone so each gets its own review.
+      runtime-minor:
+        dependency-type: production
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Lagos
+    labels: [dependencies, ci]
+    commit-message:
+      prefix: "deps(ci)"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Lagos
+    labels: [dependencies, backend]
+    commit-message:
+      prefix: "deps(docker)"

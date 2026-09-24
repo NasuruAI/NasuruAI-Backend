@@ -1,0 +1,304 @@
+"""The answer pack screen (US-301, US-305): request a pack for a job, read it,
+copy and edit answers; and CVs and cover letters (US-303). A candidate only
+ever sees their own."""
+
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import status
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
+
+from apps.billing import services as billing
+from apps.candidates import services as candidate_services
+from apps.candidates import vault
+from apps.core.idempotency import idempotent
+from apps.jobs import services as job_services
+
+from . import extension, services
+from .models import Answer, AnswerPack, GeneratedDocument
+from .serializers import (
+    AnswerEditSerializer,
+    AnswerPackSerializer,
+    AnswerPackSummarySerializer,
+    AnswerSerializer,
+    ExtensionTokenSerializer,
+    GeneratedDocumentRequestSerializer,
+    GeneratedDocumentSerializer,
+    MatchRequestSerializer,
+    PairRequestSerializer,
+)
+
+
+def _candidate(request):
+    return candidate_services.get_or_create_candidate(request.user)
+
+
+class RequestPackView(APIView):
+    """Prepare answers for a job. Asking again returns the same pack until the
+    profile changes."""
+
+    @extend_schema(request=None, responses={202: AnswerPackSerializer, 200: AnswerPackSerializer})
+    @idempotent()
+    def post(self, request, job_id):
+        job = get_object_or_404(job_services.listing_queryset(include_caution=True), pk=job_id)
+        try:
+            pack, created = services.request_pack(_candidate(request), job, owner=request.user)
+        except billing.QuotaExceeded as exc:
+            return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_402_PAYMENT_REQUIRED)
+        return Response(
+            AnswerPackSerializer(pack).data,
+            status=status.HTTP_202_ACCEPTED if created else status.HTTP_200_OK,
+        )
+
+
+class PackListView(APIView):
+    @extend_schema(responses=AnswerPackSummarySerializer(many=True))
+    def get(self, request):
+        packs = AnswerPack.objects.filter(candidate=_candidate(request)).select_related("job__employer")[:100]
+        return Response(AnswerPackSummarySerializer(packs, many=True).data)
+
+
+class PackDetailView(APIView):
+    @extend_schema(responses=AnswerPackSerializer)
+    def get(self, request, pack_id):
+        pack = get_object_or_404(
+            AnswerPack.objects.select_related("job__employer", "form_schema"),
+            pk=pack_id,
+            candidate=_candidate(request),
+        )
+        return Response(AnswerPackSerializer(pack).data)
+
+
+class AnswerView(APIView):
+    @extend_schema(request=AnswerEditSerializer, responses=AnswerSerializer)
+    def patch(self, request, pack_id, answer_id):
+        body = AnswerEditSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            answer = services.edit_answer(
+                _candidate(request), pack_id, answer_id, body.validated_data["value"]
+            )
+        except Answer.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        except services.PackError as exc:
+            return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(AnswerSerializer(answer).data)
+
+
+class GeneratedDocumentListView(APIView):
+    @extend_schema(responses=GeneratedDocumentSerializer(many=True))
+    def get(self, request):
+        documents = GeneratedDocument.objects.filter(candidate=_candidate(request)).select_related("job")[
+            :100
+        ]
+        return Response(GeneratedDocumentSerializer(documents, many=True).data)
+
+    @extend_schema(request=GeneratedDocumentRequestSerializer, responses={202: GeneratedDocumentSerializer})
+    @idempotent()
+    def post(self, request):
+        body = GeneratedDocumentRequestSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        job = None
+        if data["job"]:
+            job = get_object_or_404(job_services.listing_queryset(include_caution=True), pk=data["job"])
+        try:
+            document, created = services.request_document(
+                _candidate(request),
+                kind=data["kind"],
+                job=job,
+                country=data["country"],
+                include_personal_details=data["include_personal_details"],
+                owner=request.user,
+            )
+        except billing.QuotaExceeded as exc:
+            return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_402_PAYMENT_REQUIRED)
+        except services.PackError as exc:
+            return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            GeneratedDocumentSerializer(document).data,
+            status=status.HTTP_202_ACCEPTED if created else status.HTTP_200_OK,
+        )
+
+
+class GeneratedDocumentDetailView(APIView):
+    def _get(self, request, document_id):
+        return get_object_or_404(
+            GeneratedDocument.objects.select_related("job"), pk=document_id, candidate=_candidate(request)
+        )
+
+    @extend_schema(responses=GeneratedDocumentSerializer)
+    def get(self, request, document_id):
+        return Response(GeneratedDocumentSerializer(self._get(request, document_id)).data)
+
+    @extend_schema(responses={204: None})
+    def delete(self, request, document_id):
+        services.delete_document(self._get(request, document_id))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class GeneratedDocumentDownloadView(APIView):
+    """The PDF or DOCX, decrypted for its owner (files are encrypted in storage)."""
+
+    @extend_schema(
+        parameters=[OpenApiParameter("format", str, enum=["pdf", "docx"])],
+        responses={(200, "application/octet-stream"): bytes},
+    )
+    def get(self, request, document_id):
+        candidate = _candidate(request)
+        document = get_object_or_404(
+            GeneratedDocument, pk=document_id, candidate=candidate, status=GeneratedDocument.Status.READY
+        )
+        kind = request.query_params.get("format", "pdf")
+        if kind not in ("pdf", "docx"):
+            return Response(
+                {"detail": "Ask for pdf or docx.", "code": "bad_format"}, status=status.HTTP_400_BAD_REQUEST
+            )
+        content = vault.read(getattr(document, kind), candidate)
+        content_type = (
+            "application/pdf"
+            if kind == "pdf"
+            else ("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        )
+        name = (
+            "".join(c for c in candidate.user.get_full_name() if c.isalnum() or c in " -")
+            .strip()
+            .replace(" ", "-")
+        )
+        filename = (
+            f"{document.get_kind_display().replace(' ', '-')}-{name or 'Nasuru'}-{document.country}.{kind}"
+        )
+        response = HttpResponse(content, content_type=content_type)
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+# ---------------------------------------------------------------------------
+# The browser extension (M3-9)
+# ---------------------------------------------------------------------------
+
+
+class PairingCodeView(APIView):
+    """Settings → Extension: a 6-digit code for pairing (signed-in web or app)."""
+
+    throttle_scope = "extension_pair"
+
+    def get_throttles(self):
+        return [*super().get_throttles(), ScopedRateThrottle()]
+
+    @extend_schema(request=None, responses={201: dict})
+    def post(self, request):
+        code = extension.new_pairing_code(request.user)
+        return Response(
+            {"code": code, "expires_in_seconds": int(extension.CODE_LIFETIME.total_seconds())},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ExtensionTokenListView(APIView):
+    @extend_schema(responses=ExtensionTokenSerializer(many=True))
+    def get(self, request):
+        return Response(ExtensionTokenSerializer(request.user.extension_tokens.all()[:20], many=True).data)
+
+
+class ExtensionTokenView(APIView):
+    @extend_schema(responses={204: None})
+    def delete(self, request, token_id):
+        extension.revoke(request.user, token_id)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ExtensionPairView(APIView):
+    """The extension exchanges a code for its scoped token. No session needed."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_scope = "extension_pair"
+
+    def get_throttles(self):
+        return [*super().get_throttles(), ScopedRateThrottle()]
+
+    @extend_schema(request=PairRequestSerializer, responses={201: dict})
+    def post(self, request):
+        body = PairRequestSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            token, raw = extension.pair(body.validated_data["code"], body.validated_data["device_label"])
+        except extension.PairingFailed as exc:
+            return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {
+                "token": raw,
+                "scheme": extension.KEYWORD,
+                "scopes": token.scopes,
+                "expires_at": token.expires_at,
+                "user": {"email": token.user.email, "name": token.user.get_full_name()},
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class _ExtensionOnly:
+    """Accepts only an extension token, and only with the view's scope."""
+
+    authentication_classes = [extension.ExtensionTokenAuthentication]
+    permission_classes = [extension.HasScope]
+
+
+class ExtensionMeView(_ExtensionOnly, APIView):
+    required_scope = "answerpacks:read"
+
+    @extend_schema(responses={200: dict})
+    def get(self, request):
+        candidate = _candidate(request)
+        entitlements = billing.entitlements(candidate)
+        return Response(
+            {
+                "user": {"email": request.user.email, "name": request.user.get_full_name()},
+                "plan": entitlements["plan"],
+                "answer_packs": entitlements["meters"]["answer_pack"],
+                "scopes": request.auth.scopes,
+            }
+        )
+
+
+class ExtensionPacksView(_ExtensionOnly, APIView):
+    required_scope = "answerpacks:read"
+
+    @extend_schema(responses=AnswerPackSummarySerializer(many=True))
+    def get(self, request):
+        packs = AnswerPack.objects.filter(candidate=_candidate(request)).select_related("job__employer")[:20]
+        return Response(AnswerPackSummarySerializer(packs, many=True).data)
+
+
+class ExtensionPackView(_ExtensionOnly, APIView):
+    required_scope = "answerpacks:read"
+
+    @extend_schema(responses=AnswerPackSerializer)
+    def get(self, request, pack_id):
+        pack = get_object_or_404(
+            AnswerPack.objects.select_related("job__employer", "form_schema"),
+            pk=pack_id,
+            candidate=_candidate(request),
+        )
+        return Response(AnswerPackSerializer(pack).data)
+
+
+class ExtensionMatchView(_ExtensionOnly, APIView):
+    """The fields on the page → an answer for each (US-304: under 5 s, no model call)."""
+
+    required_scope = "forms:extract"
+
+    @extend_schema(request=MatchRequestSerializer, responses={200: dict})
+    def post(self, request):
+        body = MatchRequestSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        return Response(
+            extension.match(
+                request.user, url=body.validated_data["url"], fields=body.validated_data["fields"]
+            )
+        )
