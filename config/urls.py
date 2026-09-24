@@ -17,7 +17,7 @@ def health(_request):
 
 urlpatterns = [
     path("health/", health, name="health"),
-    path("admin/", admin.site.urls),
+    path(settings.ADMIN_URL, admin.site.urls),
     # Webhook receivers sit outside the DRF stack on purpose: unauthenticated,
     # CSRF-exempt, and verified by signature instead.
     path("api/payments/", include("apps.payments.urls")),

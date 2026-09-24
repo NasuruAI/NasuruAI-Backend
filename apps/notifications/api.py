@@ -276,7 +276,7 @@ def _reply(config: ChannelConfig, chat_id: str, text: str) -> None:
             json={"chat_id": chat_id, "text": text},
             timeout=10,
         )
-    except Exception:  # noqa: BLE001 — Telegram retries the update anyway.
+    except Exception:  # noqa: BLE001, S110 — Telegram retries the update anyway.
         pass
 
 

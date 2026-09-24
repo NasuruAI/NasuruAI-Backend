@@ -76,4 +76,4 @@ def same_organisation(domain_a: str, domain_b: str) -> bool:
 
 def canonical_key(employer_name: str, country: str, title: str, city: str = "") -> str:
     parts = [normalize_name(employer_name), country.upper(), normalize_title(title), normalize_title(city)]
-    return hashlib.sha1("|".join(parts).encode()).hexdigest()
+    return hashlib.sha1("|".join(parts).encode(), usedforsecurity=False).hexdigest()  # a dedupe key

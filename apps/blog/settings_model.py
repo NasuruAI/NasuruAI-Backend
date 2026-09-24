@@ -39,7 +39,7 @@ def _cache_get():
 def _cache_set(instance) -> None:
     try:
         cache.set(CACHE_KEY, instance, CACHE_SECONDS)
-    except Exception:  # pragma: no cover
+    except Exception:  # noqa: S110  # pragma: no cover - fail open: a cache outage must not fail the request
         pass
 
 

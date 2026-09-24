@@ -22,7 +22,7 @@ from django.conf import settings
 
 from apps.notifications.providers import ChannelNotConfigured
 
-TOKEN_URL = "https://oauth2.googleapis.com/token"
+TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 - an endpoint, not a credential
 SEND_URL = "https://fcm.googleapis.com/v1/projects/{project}/messages:send"
 SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 

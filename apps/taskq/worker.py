@@ -162,7 +162,7 @@ def claim(task_id, worker: str, lease_seconds: int):
 def backoff_seconds(spec: registry.TaskSpec, attempts: int) -> float:
     """Full jitter, with a one-second floor so a retry is never instant."""
     ceiling = min(spec.backoff_cap, spec.backoff_base * (2**attempts))
-    return max(1.0, random.uniform(0, ceiling))
+    return max(1.0, random.uniform(0, ceiling))  # noqa: S311 - retry jitter, not a secret
 
 
 def execute(task_id, worker: str | None = None) -> str:

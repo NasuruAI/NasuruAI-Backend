@@ -11,6 +11,8 @@ from pathlib import Path
 import environ
 from django.core.exceptions import ImproperlyConfigured
 
+from config import guards as _guards
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 env = environ.Env(
@@ -574,3 +576,17 @@ LOGGING = {
         "apps": {"level": env("LOG_LEVEL", default="INFO"), "handlers": ["console"], "propagate": False},
     },
 }
+
+# The Django admin's path. Set a non-obvious one per deployed environment, so
+# the login page is not the first thing an automated scan finds.
+ADMIN_URL = env("ADMIN_URL", default="admin/").strip("/") + "/"
+
+# --------------------------------------------------------------------------
+# Deployment guard: a deployed process with insecure settings does not start.
+# --------------------------------------------------------------------------
+if ENVIRONMENT in _guards.DEPLOYED:
+    _problems = _guards.insecure_settings(globals())
+    if _problems:
+        raise ImproperlyConfigured(
+            f"Refusing to start with ENVIRONMENT={ENVIRONMENT}:\n  - " + "\n  - ".join(_problems)
+        )

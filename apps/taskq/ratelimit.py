@@ -47,7 +47,7 @@ end
 redis.call('HSET', key, 'tokens', tostring(tokens), 'ts', tostring(now))
 redis.call('PEXPIRE', key, math.ceil(burst / rate * 1000) + 1000)
 return tostring(wait)
-"""
+"""  # noqa: S105 - a Lua script, not a credential
 
 _SEMAPHORE_ACQUIRE_LUA = """
 local key = KEYS[1]

@@ -62,7 +62,7 @@ def _check_rate(ip: str | None, limit: int) -> None:
         raise RateLimited(f"That is {limit} comments in an hour from this connection. Try again later.")
     try:
         cache.set(key, count + 1, 3600)
-    except Exception:  # pragma: no cover
+    except Exception:  # noqa: S110  # pragma: no cover - fail open: a cache outage must not fail the request
         pass
 
 

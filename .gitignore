@@ -33,3 +33,4 @@ media/
 .idea/
 .vscode/
 *.swp
+.audit-requirements.txt

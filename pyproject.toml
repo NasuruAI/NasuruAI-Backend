@@ -9,8 +9,8 @@ requires-python = "==3.13.*"
 # dependency from the one that was tested.
 dependencies = [
     # --- Core ---
-    "Django==5.2.6",
-    "djangorestframework==3.16.1",
+    "Django==5.2.17",
+    "djangorestframework==3.18.1",
     "django-environ==0.12.0",
     "psycopg[binary]==3.2.9",
     "django-cors-headers==4.7.0",
@@ -26,14 +26,14 @@ dependencies = [
     # --- HTTP ---
     # Gateway API calls (Paystack / Flutterwave), and the WhatsApp Cloud API
     # and Telegram Bot API notification channels.
-    "requests==2.32.5",
+    "requests==2.34.2",
     # --- Storage: Cloudflare R2 ---
     # R2 exposes the S3 API, so these are how Django reaches it. There is no
     # AWS dependency and no AWS account involved — the S3 protocol is simply
     # what R2 speaks, and no non-S3 client for it exists.
     "django-storages[s3]==1.14.6",
     "boto3==1.40.24",
-    "Pillow==11.3.0",                 # school logos / image uploads
+    "Pillow==12.3.0",                 # school logos / image uploads
     # --- Blog ---
     # Post bodies are authored in Markdown and rendered server-side, so the
     # published HTML is produced once, by one code path, and sanitised before
@@ -47,7 +47,7 @@ dependencies = [
     # works, it just has no assist.
     "anthropic==0.75.0",
     # --- Security / ops ---
-    "cryptography==45.0.6",           # gateway key encryption at rest
+    "cryptography==50.0.1",           # gateway key encryption at rest
     "django-ratelimit==4.1.0",
     "django-filter==25.1",
     "drf-spectacular==0.28.0",        # OpenAPI schema for the Next.js client
@@ -64,7 +64,7 @@ dependencies = [
 [dependency-groups]
 # Installed by `uv sync` locally, excluded from the image by `--no-dev`.
 dev = [
-    "pytest==8.4.1",
+    "pytest==9.1.1",
     "pytest-django==4.11.1",
     "factory-boy==3.3.3",
     "ruff==0.12.11",
@@ -94,12 +94,15 @@ select = [
     "G", "LOG",  # logging calls that format eagerly or misuse the API
     "ASYNC",
     "RET501", "RET502", "RET503",  # inconsistent returns
+    "S",      # bandit security rules; every exception is annotated with its reason
 ]
 # UP038: isinstance((int, float)) is idiomatic and reads better than a union here.
 ignore = ["E501", "B008", "UP038"]
 
 [tool.ruff.lint.per-file-ignores]
-"*/migrations/*" = ["E", "F", "I", "UP", "B"]
+"*/migrations/*" = ["E", "F", "I", "UP", "B", "S"]
+# Tests assert, use fake passwords and start our own interpreter.
+"tests/*" = ["S101", "S104", "S105", "S106", "S107", "S311", "S603", "S607"]
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"

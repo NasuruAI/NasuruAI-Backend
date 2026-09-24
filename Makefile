@@ -55,9 +55,10 @@ env: ## Write .env with freshly generated keys (never overwrites)
 	fi
 
 .PHONY: keys
-keys: ## Print a fresh DJANGO_SECRET_KEY and FIELD_ENCRYPTION_KEY
+keys: ## Print a fresh DJANGO_SECRET_KEY, FIELD_ENCRYPTION_KEY and VAULT_MASTER_KEY
 	@$(UV) python -c "import secrets; print('DJANGO_SECRET_KEY=' + secrets.token_urlsafe(50))"
 	@$(UV) python -c "from cryptography.fernet import Fernet; print('FIELD_ENCRYPTION_KEY=' + Fernet.generate_key().decode())"
+	@$(UV) python -c "import base64, os; print('VAULT_MASTER_KEY=' + base64.b64encode(os.urandom(32)).decode())"
 
 .PHONY: infra
 infra: ## Start Postgres and Redis
@@ -193,7 +194,11 @@ lint: ## ruff lint and format check
 # What Backend CI (.github/workflows/backend-ci.yml) gates on, runnable locally.
 # The deploy check uses production settings with throwaway keys; values set
 # here win over .env, which django-environ never overwrites.
-PROD_CHECK_ENV := ENVIRONMENT=production DJANGO_DEBUG=False PAYMENTS_MOCK_MODE=False 	DJANGO_ALLOWED_HOSTS=api.nasuru.example CORS_ALLOWED_ORIGINS=https://nasuru.example 	DJANGO_SECRET_KEY=$$(uv run python -c 'import secrets; print(secrets.token_urlsafe(64))')
+PROD_CHECK_ENV := ENVIRONMENT=production DJANGO_DEBUG=False PAYMENTS_MOCK_MODE=False \
+	DJANGO_ALLOWED_HOSTS=api.nasuru.example CORS_ALLOWED_ORIGINS=https://nasuru.example \
+	DJANGO_SECRET_KEY=$$(uv run python -c 'import secrets; print(secrets.token_urlsafe(64))') \
+	FIELD_ENCRYPTION_KEY=$$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())') \
+	VAULT_MASTER_KEY=$$(uv run python -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())')
 
 .PHONY: ci
 ci: ## Every CI gate: lock, lint, format, deploy check, schema, migrations, tests + coverage
@@ -212,3 +217,13 @@ test-shuffled: ## Tests in a random order (SEED=n to replay one); prints the see
 format: ## Apply ruff fixes and formatting
 	$(UV) ruff check --fix .
 	$(UV) ruff format .
+
+
+.PHONY: audit
+audit: ## Security scans CI runs: known-vulnerable dependencies (pip-audit) and secrets in git history (gitleaks)
+	uv export --no-hashes --no-emit-project --format requirements-txt > .audit-requirements.txt
+	uvx pip-audit==2.10.1 --requirement .audit-requirements.txt --disable-pip --no-deps --strict; \
+		status=$$?; rm -f .audit-requirements.txt; exit $$status
+	MSYS_NO_PATHCONV=1 docker run --rm -v "$$(pwd -W 2>/dev/null || pwd):/repo" \
+		zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+		git /repo --redact --no-banner --exit-code 1

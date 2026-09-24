@@ -10,12 +10,13 @@ configured for the gate to actually hold.
 | Job | What it checks | Why |
 |---|---|---|
 | `lint` | `uv lock --check`, `ruff check`, `ruff format --check`, byte-compiling every module, `actionlint` on the workflows | A stale lock means CI tests different packages from the ones deployed; formatting drift makes review noisy; a syntax error in a file no test imports would otherwise ship |
+| `security` | `pip-audit --strict` on every package in `uv.lock`; gitleaks over the full git history | A known-vulnerable dependency or a committed secret never merges. Details in `docs/security.md` |
 | `django-checks` | `check --deploy --fail-level WARNING` with production settings; `spectacular --validate --fail-on-warn` | Insecure production settings and API schema drift fail the build instead of reaching the frontend client |
 | `migrations` | `makemigrations --check`, every migration applied to an empty pgvector database, `migrate --check` | A model change without its migration, or a migration that cannot apply from scratch |
 | `tests` | The full suite on a fresh database, with coverage (floor in `[tool.coverage.report] fail_under`) and naive-datetime warnings as errors | The behaviour, and that it stays covered |
 | `tests-shuffled` | The full suite in a shuffled order, seeded from the run id | Tests that pass only because an earlier test left state behind |
 | `concurrency` | The `concurrency`-marked race tests, three runs in a row | One green run of a race test proves little |
-| `docker` | Builds the image, then: runs as uid 1000, no `.env`/`.venv`/`.git` inside, no dev dependencies, `check --deploy` inside the image, migrates and answers `/health/` | The artefact that deploys is the one that is checked |
+| `docker` | Builds the image, then: Trivy (fixable HIGH/CRITICAL fail), Python runs as the app user, runs as uid 1000, no `.env`/`.venv`/`.git` inside, no dev dependencies, `check --deploy` inside the image, migrates and answers `/health/` | The artefact that deploys is the one that is checked |
 | `ci-passed` | Fails unless every job above succeeded | The single required status check |
 
 Every third-party action is pinned to a full commit SHA with the version in a
@@ -31,6 +32,7 @@ make ci                 # lock, lint, format, deploy check, schema, migrations, 
 make test-shuffled      # random order; prints the seed
 make test-shuffled SEED=123456   # replay the seed from a CI log header ("scenario: order=shuffle seed=...")
 make test-concurrency
+make audit              # pip-audit + gitleaks, as the security job runs them
 make format             # fix formatting and autofixable lint
 ```
 

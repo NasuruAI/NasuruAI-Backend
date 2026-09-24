@@ -18,6 +18,7 @@ from urllib.robotparser import RobotFileParser
 from django.conf import settings
 from django.core.cache import cache
 
+from apps.core import netguard
 from apps.taskq.errors import PermanentTaskError, TransientTaskError
 
 from . import normalize
@@ -41,7 +42,8 @@ class HttpResponse:
 
 
 class FetchBlocked(PermanentTaskError):
-    """robots.txt disallows us. Never retried; a researcher decides."""
+    """robots.txt disallows us, or the URL is unsafe to fetch. Never retried;
+    a researcher decides."""
 
 
 class FetchFailed(TransientTaskError):
@@ -62,15 +64,12 @@ class Fetched:
 
 
 def http_get(url: str, headers: dict, timeout: float) -> HttpResponse:
-    """The only line that touches the network. Tests replace this function."""
-    import requests
+    """The only line that touches the network. Tests replace this function.
 
-    response = requests.get(url, headers=headers, timeout=timeout, allow_redirects=True)
-    return HttpResponse(
-        status=response.status_code,
-        headers={k.lower(): v for k, v in response.headers.items()},
-        text=response.text,
-    )
+    Source URLs are typed in by staff, so the fetch goes through the SSRF
+    guard: public addresses only, every redirect re-checked, size capped."""
+    status, response_headers, text, _final = netguard.get(url, headers=headers, timeout=timeout)
+    return HttpResponse(status=status, headers=response_headers, text=text)
 
 
 def robots_allows(url: str) -> bool:
@@ -128,6 +127,9 @@ def fetch(url: str, *, etag: str = "", last_modified: str = "") -> Fetched:
     timeout = getattr(settings, "SOURCES_FETCH_TIMEOUT_SECONDS", 30)
     try:
         response = http_get(url, headers, timeout)
+    except netguard.UnsafeURL as exc:
+        # Not a network hiccup: retrying would fetch the same unsafe place.
+        raise FetchBlocked(f"Refused to fetch {url}: {exc}") from exc
     except Exception as exc:  # noqa: BLE001 - network errors of every library are transient here
         if breaker is not None:
             breaker.record_failure()
