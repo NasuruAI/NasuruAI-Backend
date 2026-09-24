@@ -9,11 +9,19 @@ FROM python:3.13-slim
 # bind-mounts ./backend over /app in development, which would otherwise shadow
 # the image's virtualenv with the host's — and a Windows-built venv does not
 # run on Linux.
+#
+# UV_PYTHON_DOWNLOADS=never and UV_PYTHON: the virtualenv is built on this
+# image's own Python and nothing else. Without them, a base image whose Python
+# does not satisfy requires-python makes uv download one into /root, which the
+# non-root runtime user cannot read, and the container dies on start with
+# "No module named 'encodings'". With them, the build fails and says why.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_COMPILE_BYTECODE=1 \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PYTHON=/usr/local/bin/python3 \
     PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app

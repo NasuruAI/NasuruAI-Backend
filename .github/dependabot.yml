@@ -47,3 +47,9 @@ updates:
     labels: [dependencies, backend]
     commit-message:
       prefix: "deps(docker)"
+    ignore:
+      # A new Python version is a deliberate change: requires-python in
+      # pyproject.toml, uv.lock and this image move together, by hand.
+      # Patch releases of the same Python still arrive here.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
