@@ -1,6 +1,6 @@
 # Built with uv, from uv.lock, so the image installs exactly the versions that
 # were tested — transitive dependencies included.
-FROM python:3.13-slim
+FROM python:3.14-slim
 
 # UV_LINK_MODE=copy: copy into the image rather than symlinking to a build
 # cache that will not exist at runtime.
