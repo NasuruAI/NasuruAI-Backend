@@ -164,6 +164,7 @@ urlpatterns = [
     # The plan (M1-11) and the family share view (M0-7).
     path("me/plan/", pathway_views.PlanView.as_view(), name="me-plan"),
     path("me/plan/pathways/", pathway_views.PathwaysView.as_view(), name="me-pathways"),
+    path("me/plan/todos/", pathway_views.TodoListView.as_view(), name="me-todos"),
     path("me/plan/todos/<uuid:todo_id>/", pathway_views.TodoView.as_view(), name="me-todo"),
     path("me/plan/share/", pathway_views.ShareLinkView.as_view(), name="me-plan-share"),
     path("share/<str:token>/", pathway_views.SharedPlanView.as_view(), name="shared-plan"),

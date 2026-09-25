@@ -14,7 +14,13 @@ from apps.sources.views import ResearchPermission
 
 from . import services
 from .models import CandidatePlan, RouteCost, ShareLink, Todo
-from .serializers import ChoosePlanSerializer, RouteCostSerializer, TodoSerializer, TodoUpdateSerializer
+from .serializers import (
+    AddTodoSerializer,
+    ChoosePlanSerializer,
+    RouteCostSerializer,
+    TodoSerializer,
+    TodoUpdateSerializer,
+)
 
 
 def _error(exc: services.PlanError, http_status: int, **extra) -> Response:
@@ -49,7 +55,9 @@ class PlanView(APIView):
         candidate = candidate_services.get_or_create_candidate(request.user)
         plan = CandidatePlan.objects.filter(candidate=candidate).first()
         if plan is None:
-            return Response({"plan": None, "todos": [], "share": None})
+            # To-dos the candidate added still show before a plan is chosen.
+            todos = TodoSerializer(candidate.todos.select_related("route"), many=True).data
+            return Response({"plan": None, "todos": todos, "share": None})
         pathway = services.plan_pathway(candidate)
         if pathway is not None:
             with transaction.atomic():
@@ -85,6 +93,32 @@ class PlanView(APIView):
         except services.InvalidPathway as exc:
             return _error(exc, status.HTTP_400_BAD_REQUEST)
         return Response({"codes": plan.steps, "chosen_at": plan.chosen_at})
+
+
+class TodoListView(APIView):
+    """Add a to-do yourself: a gap from a route outside your plan, or a points
+    what-if ("Add this improvement to my plan")."""
+
+    @extend_schema(request=AddTodoSerializer, responses={201: TodoSerializer, 200: TodoSerializer})
+    @idempotent()
+    def post(self, request):
+        body = AddTodoSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        candidate = candidate_services.get_or_create_candidate(request.user)
+        try:
+            todo, created = services.add_todo(
+                candidate,
+                key=data["key"],
+                title=data["title"],
+                detail=data["detail"],
+                route_code=data["route"],
+            )
+        except services.InvalidPathway as exc:
+            return _error(exc, status.HTTP_400_BAD_REQUEST)
+        return Response(
+            TodoSerializer(todo).data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK
+        )
 
 
 class TodoView(APIView):

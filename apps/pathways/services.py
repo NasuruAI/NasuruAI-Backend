@@ -270,6 +270,35 @@ def plan_pathway(candidate) -> Pathway | None:
     return None
 
 
+#: Keys of to-dos the candidate added themselves (a gap from a route outside
+#: the plan, a points what-if). The plan's sync never resolves them.
+ADDED_PREFIX = "added:"
+
+
+def add_todo(candidate, *, key: str, title: str, detail: str = "", route_code: str = "") -> tuple[Todo, bool]:
+    """Add a to-do the candidate chose. ``(todo, created)``: adding the same key
+    again returns the existing one, so a double tap adds it once."""
+    route_id = None
+    if route_code:
+        route_id = Route.objects.filter(code=route_code, is_active=True).values_list("pk", flat=True).first()
+        if route_id is None:
+            raise InvalidPathway("That route doesn't exist.")
+    full_key = f"{ADDED_PREFIX}{key}"
+    try:
+        with transaction.atomic():
+            todo = Todo.objects.create(
+                candidate=candidate,
+                key=full_key,
+                title=title.strip()[:300],
+                detail=detail.strip(),
+                route_id=route_id,
+                sort_order=900,  # after the plan's own steps
+            )
+    except IntegrityError:
+        return Todo.objects.get(candidate=candidate, key=full_key), False
+    return todo, True
+
+
 def sync_todos(candidate, pathway: Pathway) -> None:
     """Make the to-do list match the plan's current gaps.
 
@@ -310,9 +339,9 @@ def sync_todos(candidate, pathway: Pathway) -> None:
             if todo.status == Todo.Status.RESOLVED:
                 changes["status"] = Todo.Status.OPEN
             Todo.objects.filter(pk=todo.pk).update(version=F("version") + 1, updated_at=now, **changes)
-    Todo.objects.filter(candidate=candidate, status=Todo.Status.OPEN).exclude(key__in=wanted).update(
-        status=Todo.Status.RESOLVED, version=F("version") + 1, updated_at=now
-    )
+    Todo.objects.filter(candidate=candidate, status=Todo.Status.OPEN).exclude(key__in=wanted).exclude(
+        key__startswith=ADDED_PREFIX
+    ).update(status=Todo.Status.RESOLVED, version=F("version") + 1, updated_at=now)
 
 
 def set_todo(candidate, todo_id, expected_version: int, done: bool) -> Todo:

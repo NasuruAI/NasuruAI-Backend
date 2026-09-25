@@ -328,3 +328,33 @@ def test_route_costs_are_for_researchers(ai_client, researcher_client, uk, sourc
     )
     assert created.status_code == 201, created.json()
     assert created.json()["currency"] == "GBP"
+
+
+def test_a_candidate_can_add_a_todo_once(candidate, uk, ai_client):
+    url = f"{BASE}/me/plan/todos/"
+    body = {"key": "gb-student:cas", "title": "A CAS from a licensed school.", "route": "gb-student"}
+    first = ai_client.post(url, body, format="json")
+    assert first.status_code == 201
+    assert first.json()["route_code"] == "gb-student"
+    again = ai_client.post(url, body, format="json")
+    assert again.status_code == 200
+    assert again.json()["id"] == first.json()["id"]
+    assert candidate.todos.filter(key="added:gb-student:cas").count() == 1
+
+
+def test_added_todos_show_before_a_plan_and_survive_the_sync(candidate, uk, ai_client):
+    added, _ = services.add_todo(candidate, key="points:ca_crs:french", title="Reach CLB 7 in French.")
+    body = ai_client.get(f"{BASE}/me/plan/").json()
+    assert body["plan"] is None
+    assert [todo["title"] for todo in body["todos"]] == ["Reach CLB 7 in French."]
+
+    services.choose(candidate, ["gb-skilled-worker"])  # the sync resolves anything not in the plan...
+    added.refresh_from_db()
+    assert added.status == Todo.Status.OPEN  # ...except what the candidate added themselves
+
+
+def test_adding_a_todo_checks_its_input(candidate, uk, ai_client):
+    url = f"{BASE}/me/plan/todos/"
+    assert ai_client.post(url, {"key": "Bad Key!", "title": "x"}, format="json").status_code == 400
+    unknown = ai_client.post(url, {"key": "x:y", "title": "x", "route": "no-such-route"}, format="json")
+    assert (unknown.status_code, unknown.json()["code"]) == (400, "invalid_pathway")
