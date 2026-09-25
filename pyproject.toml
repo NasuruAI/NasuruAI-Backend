@@ -46,7 +46,7 @@ dependencies = [
     # Claude drafts outlines, bodies and search metadata for the editorial
     # team. Optional at runtime: without ANTHROPIC_API_KEY the composer still
     # works, it just has no assist.
-    "anthropic==0.75.0",
+    "anthropic==1.7.0",
     # --- Security / ops ---
     "cryptography==50.0.1",           # gateway key encryption at rest
     "django-ratelimit==4.1.0",

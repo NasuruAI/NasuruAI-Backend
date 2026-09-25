@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 import anthropic
-import httpx
+import httpx2
 import pytest
 from pydantic import BaseModel
 
@@ -177,8 +177,9 @@ class _RaisingClient:
 
 
 def _status_error(cls, status, headers=None):
-    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    return cls("error", response=httpx.Response(status, request=request, headers=headers or {}), body=None)
+    # anthropic 1.x speaks httpx2, the maintained fork of httpx the SDK now uses.
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    return cls("error", response=httpx2.Response(status, request=request, headers=headers or {}), body=None)
 
 
 @pytest.mark.parametrize(
@@ -188,7 +189,7 @@ def _status_error(cls, status, headers=None):
         (_status_error(anthropic.InternalServerError, 529), llm.LlmTransientError),
         (_status_error(anthropic.BadRequestError, 400), llm.LlmPermanentError),
         (_status_error(anthropic.AuthenticationError, 401), llm.LlmPermanentError),
-        (anthropic.APIConnectionError(request=httpx.Request("POST", "https://x")), llm.LlmTransientError),
+        (anthropic.APIConnectionError(request=httpx2.Request("POST", "https://x")), llm.LlmTransientError),
     ],
 )
 def test_provider_errors_are_classified_for_the_job_queue(exc, expected):
