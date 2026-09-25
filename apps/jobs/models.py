@@ -218,6 +218,42 @@ class JobAlertSettings(BaseModel):
         return f"Job alerts for {self.candidate_id}"
 
 
+class JobSearch(BaseModel):
+    """A saved search (web.md §7.1 "Save search → alert rule"). With alerts on,
+    the daily digest announces only jobs that match one of these; with none
+    saved, it announces every strong match in the destination."""
+
+    MAX_PER_CANDIDATE = 10
+
+    candidate = models.ForeignKey(
+        "candidates.Candidate", on_delete=models.CASCADE, related_name="job_searches"
+    )
+    name = models.CharField(max_length=80)
+    filters = models.JSONField(default=dict, help_text="apps.jobs.filters.Filters, as a dict.")
+    alerts = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ("created_at",)
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class JobApplyClick(BaseModel):
+    """ "Apply on the employer's site" was opened (web.md §7.2). One row per
+    click: it shows when someone last went to apply, and feeds the tracker's
+    "Did you apply?" prompt."""
+
+    candidate = models.ForeignKey("candidates.Candidate", on_delete=models.CASCADE, related_name="+")
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="apply_clicks")
+
+    class Meta:
+        indexes = [models.Index(fields=["candidate", "job", "-created_at"], name="apply_click_lookup")]
+
+    def __str__(self) -> str:
+        return f"{self.candidate_id} → {self.job_id}"
+
+
 class JobAlertSent(BaseModel):
     """One row per job announced to a candidate: never the same job twice."""
 
@@ -271,6 +307,14 @@ class OfferCheck(BaseModel):
     task_id = models.UUIDField(null=True, blank=True)
     error = models.CharField(max_length=300, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
+    saved_document = models.ForeignKey(
+        "candidates.CandidateDocument",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The offer, kept in the candidate's documents (web.md §7.4).",
+    )
 
     class Meta:
         ordering = ("-created_at",)

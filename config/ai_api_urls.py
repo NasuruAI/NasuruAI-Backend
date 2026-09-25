@@ -188,6 +188,10 @@ urlpatterns = [
     path("jobs/<uuid:job_id>/save/", job_views.SaveJobView.as_view(), name="job-save"),
     path("me/saved-jobs/", job_views.SavedJobsView.as_view(), name="me-saved-jobs"),
     path("jobs/<uuid:job_id>/report/", job_views.JobReportView.as_view(), name="job-report"),
+    path("jobs/<uuid:job_id>/similar/", job_views.SimilarJobsView.as_view(), name="job-similar"),
+    path("jobs/<uuid:job_id>/apply/", job_views.ApplyClickView.as_view(), name="job-apply"),
+    path("me/job-searches/", job_views.JobSearchListView.as_view(), name="me-job-searches"),
+    path("me/job-searches/<uuid:search_id>/", job_views.JobSearchDetailView.as_view(), name="me-job-search"),
     # Answer packs (M3-1–M3-7, US-301, US-305).
     path(
         "jobs/<uuid:job_id>/answer-pack/", answerpack_views.RequestPackView.as_view(), name="job-answer-pack"
@@ -312,6 +316,8 @@ urlpatterns = [
         job_views.OfferCheckReportView.as_view(),
         name="offer-check-report",
     ),
+    path("checks/offers/<uuid:check_id>/save/", job_views.OfferSaveView.as_view(), name="offer-check-save"),
+    path("guide/job-offer/", job_views.JobOfferGuideView.as_view(), name="guide-job-offer"),
     path("scams/", job_views.PublicScamListView.as_view(), name="scams"),
     path("routes/", rule_views.RouteListView.as_view(), name="routes"),
     path("routes/<slug:route_code>/", rule_views.RouteDetailView.as_view(), name="route"),

@@ -61,6 +61,10 @@ class Fit:
     score: int
     reasons: list[str] = field(default_factory=list)
     excluded: str = ""  # why the job is left out for this candidate, if it is
+    #: The score, factor by factor: {key, label, points, max, detail} (WhyRankPanel).
+    factors: list[dict] = field(default_factory=list)
+    #: Must-haves checked before scoring: {key, label, passed, detail}.
+    hard_filters: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -144,9 +148,49 @@ def _salary_score(job: Job) -> tuple[int, str]:
 
 
 def compute(job: Job, profile: Profile) -> Fit:
-    if job.country == "DE" and profile.german_level < _LEVELS["B2"] and requires_german(job):
-        return Fit(0, ["Requires German at B2 or above."], excluded="german")
+    hard_filters = []
+    if job.country == "DE" and requires_german(job):
+        passed = profile.german_level >= _LEVELS["B2"]
+        hard_filters.append(
+            {
+                "key": "german",
+                "label": "German at B2 or above",
+                "passed": passed,
+                "detail": "The posting asks for it"
+                + ("; your profile shows it." if passed else "; your profile doesn't show it yet."),
+            }
+        )
+        if not passed:
+            return Fit(0, ["Requires German at B2 or above."], excluded="german", hard_filters=hard_filters)
     title_points, title_reason = _title_score(job, profile)
     skill_points, skill_reason, _ = _skill_score(job, profile)
     salary_points, salary_reason = _salary_score(job)
-    return Fit(title_points + skill_points + salary_points, [title_reason, skill_reason, salary_reason])
+    factors = [
+        {
+            "key": "title",
+            "label": "Your experience",
+            "points": title_points,
+            "max": TITLE_WEIGHT,
+            "detail": title_reason,
+        },
+        {
+            "key": "skills",
+            "label": "Your skills",
+            "points": skill_points,
+            "max": SKILL_WEIGHT,
+            "detail": skill_reason,
+        },
+        {
+            "key": "salary",
+            "label": "Salary against the visa threshold",
+            "points": salary_points,
+            "max": SALARY_WEIGHT,
+            "detail": salary_reason,
+        },
+    ]
+    return Fit(
+        title_points + skill_points + salary_points,
+        [title_reason, skill_reason, salary_reason],
+        factors=factors,
+        hard_filters=hard_filters,
+    )

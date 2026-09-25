@@ -12,6 +12,10 @@ ones. The story's two guarantees:
 * **Never the same job twice.** ``JobAlertSent`` is unique per (candidate, job)
   and is written in the same transaction as the digest.
 
+What counts as a match: with saved searches that have alerts on, a job has
+to match at least one of them (the same filters the search uses); with none,
+any strong job in the active destination does.
+
 Which channels the digest uses (WhatsApp, push, email, Telegram) is the
 candidate's ``job_alert`` notification preference.
 """
@@ -30,7 +34,7 @@ from apps.candidates.models import Candidate, DestinationChoice
 from apps.notify import services as notify
 from apps.notify.models import Category
 
-from . import fit, services
+from . import filters, fit, services
 from .models import Job, JobAlertSent, JobAlertSettings
 
 logger = logging.getLogger(__name__)
@@ -58,12 +62,23 @@ def matches(candidate: Candidate, alert: JobAlertSettings, *, since) -> list[tup
         # its checks pass, which can be a day after it was first seen.
         .filter(Q(first_seen_at__gte=since) | Q(checked_at__gte=since))
         .exclude(pk__in=announced)
-        .prefetch_related("checks")
-        .order_by("-first_seen_at")[:MAX_SCORED]
     )
+    searches = [
+        filters.Filters.from_dict(search.filters) for search in candidate.job_searches.filter(alerts=True)
+    ]
+    wanted: dict | None = None  # job id -> the searches it matched
+    if searches:
+        wanted = {}
+        for search in searches:
+            for pk in filters.saved_search_queryset(jobs, search).values_list("pk", flat=True):
+                wanted.setdefault(pk, []).append(search)
+        jobs = jobs.filter(pk__in=list(wanted))
+    jobs = jobs.prefetch_related("checks").order_by("-first_seen_at")[:MAX_SCORED]
     profile = fit.Profile.from_confirmed(candidate_services.confirmed_profile(candidate))
     strong = []
     for job in jobs:
+        if wanted is not None and not any(filters.keep(job, search) for search in wanted[job.pk]):
+            continue
         result = fit.compute(job, profile)
         if not result.excluded and result.score >= alert.min_fit:
             strong.append((job, result))

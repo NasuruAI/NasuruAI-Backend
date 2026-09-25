@@ -9,12 +9,20 @@ a lock on the job, so three reports arriving at once hide it exactly once.
 from __future__ import annotations
 
 import hashlib
+import io
+from xml.sax.saxutils import escape
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
 from apps.candidates import services as candidate_services
 from apps.candidates import vault
+from apps.candidates.models import CandidateDocument
 from apps.core import llm
 from apps.taskq.api import enqueue
 
@@ -105,6 +113,59 @@ def fail_offer_check(check_id, reason: str) -> str:
         updated_at=timezone.now(),
     )
     return "failed"
+
+
+def _offer_pdf(check: OfferCheck) -> bytes:
+    """Pasted text as a plain PDF. ``invariant`` keeps the bytes the same for
+    the same offer, so saving twice finds the first copy."""
+    styles = getSampleStyleSheet()
+    facts = check.extracted or {}
+    heading = " at ".join(part for part in [facts.get("job_title"), facts.get("company_name")] if part)
+    story = [
+        Paragraph(escape(heading or "Job offer"), styles["Title"]),
+        Paragraph(f"Pasted into Nasuru's offer checker on {check.created_at:%d %B %Y}.", styles["Italic"]),
+        Spacer(1, 6 * mm),
+    ]
+    for block in check.text.split("\n\n"):
+        story.append(Paragraph(escape(block).replace("\n", "<br/>"), styles["BodyText"]))
+    buffer = io.BytesIO()
+    SimpleDocTemplate(buffer, pagesize=A4, title=heading or "Job offer", invariant=1).build(story)
+    return buffer.getvalue()
+
+
+def save_offer_to_documents(check: OfferCheck, *, owner=None, keep_anyway: bool = False):
+    """Keep a checked offer in the candidate's documents, as an offer letter.
+
+    Offers that didn't pass need ``keep_anyway``: a scam's letter kept "as
+    evidence" shouldn't look like a real offer by accident."""
+    if check.status != OfferCheck.Status.DONE:
+        raise OfferRejected("Wait for the check to finish first.")
+    if check.verdict != OfferCheck.Verdict.GENUINE and not keep_anyway:
+        raise OfferRejected(
+            "This offer didn't pass our checks. Save it anyway only if you want a record of it."
+        )
+    candidate = check.candidate
+    if check.file:
+        content = vault.read(check.file, candidate)
+        name = f"offer-letter.{(check.content_type or 'application/pdf').split('/')[1]}"
+    else:
+        content, name = _offer_pdf(check), "offer-letter.pdf"
+    upload = SimpleUploadedFile(name, content, content_type=check.content_type or "application/pdf")
+    try:
+        added = candidate_services.add_document(
+            candidate, upload, CandidateDocument.Kind.OFFER_LETTER, owner=owner
+        )
+    except candidate_services.UploadRejected as exc:
+        raise OfferRejected(str(exc)) from exc
+    document = added.document
+    if added.created and not document.label:
+        company = (check.extracted or {}).get("company_name")
+        document.label = (f"Offer from {company}" if company else "Job offer")[:120]
+        document.save(update_fields=["label", "updated_at"])
+    if check.saved_document_id != document.pk:
+        check.saved_document = document
+        check.save(update_fields=["saved_document", "updated_at"])
+    return added
 
 
 def delete_offer_check(check: OfferCheck) -> None:

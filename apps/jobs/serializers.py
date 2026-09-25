@@ -2,8 +2,19 @@
 
 from rest_framework import serializers
 
-from . import offers
-from .models import Employer, Job, JobAlertSent, JobAlertSettings, JobCheck, OfferCheck, ScamReport
+from apps.rules.models import Route
+
+from . import filters, offers
+from .models import (
+    Employer,
+    Job,
+    JobAlertSent,
+    JobAlertSettings,
+    JobCheck,
+    JobSearch,
+    OfferCheck,
+    ScamReport,
+)
 from .normalize import domain_of
 
 
@@ -141,6 +152,7 @@ class OfferCheckSerializer(serializers.ModelSerializer):
             "has_file",
             "task_id",
             "employer",
+            "saved_document",
             "created_at",
             "completed_at",
         )
@@ -254,3 +266,117 @@ class JobAlertSentSerializer(serializers.ModelSerializer):
     class Meta:
         model = JobAlertSent
         fields: tuple[str, ...] = ("job", "title", "employer", "digest_on", "fit_score")
+
+
+# --- Search filters, saved searches, apply clicks, similar jobs -----------------
+
+
+class JobFiltersSerializer(serializers.Serializer):
+    """The search filters (apps.jobs.filters.Filters): the list's query
+    string, and what a saved search keeps."""
+
+    q = serializers.CharField(
+        max_length=120, allow_blank=True, default="", help_text="Words in the job title."
+    )
+    remote = serializers.BooleanField(default=False)
+    cities = serializers.ListField(
+        child=serializers.CharField(max_length=80, allow_blank=True),
+        max_length=5,
+        default=list,
+        help_text="Any of these places.",
+    )
+    route = serializers.CharField(
+        max_length=64,
+        allow_blank=True,
+        default="",
+        help_text="A route code: jobs in its country, meeting its salary rule where we check it.",
+    )
+    meets_salary_threshold = serializers.BooleanField(
+        default=False, help_text="Only jobs whose salary passed the visa threshold check."
+    )
+    language = serializers.ChoiceField(
+        choices=filters.LANGUAGES, default="any", help_text="english: leave out jobs that ask for German."
+    )
+    posted_within = serializers.IntegerField(
+        min_value=1, max_value=filters.MAX_POSTED_WITHIN, allow_null=True, default=None, help_text="Days."
+    )
+    sponsor = serializers.ChoiceField(
+        choices=filters.SPONSOR_EVIDENCE,
+        default="any",
+        help_text="confirmed: the sponsor check passed. register: found on an official sponsor register.",
+    )
+
+    def validate_q(self, value: str) -> str:
+        return value.strip()
+
+    def validate_cities(self, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(city.strip() for city in value if city.strip()))
+
+    def validate_route(self, value: str) -> str:
+        if value and not Route.objects.filter(code=value, is_active=True).exists():
+            raise serializers.ValidationError("We don't know that route.")
+        return value
+
+
+class JobSearchSerializer(serializers.ModelSerializer):
+    """A saved search. With alerts on, the daily digest follows it."""
+
+    filters = JobFiltersSerializer()
+
+    class Meta:
+        model = JobSearch
+        fields: tuple[str, ...] = ("id", "name", "filters", "alerts", "created_at")
+        read_only_fields = ("id", "created_at")
+
+    def validate_name(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Give the search a name.")
+        return value
+
+    def validate_filters(self, value: dict) -> dict:
+        return filters.Filters(**value).as_dict()
+
+    def create(self, validated_data):
+        return JobSearch.objects.create(**validated_data)
+
+    def update(self, instance, validated_data):
+        for name, value in validated_data.items():
+            setattr(instance, name, value)
+        instance.save()
+        return instance
+
+
+class ApplyClickSerializer(serializers.Serializer):
+    apply_url = serializers.URLField()
+    clicked_at = serializers.DateTimeField()
+
+
+class OfferSaveSerializer(serializers.Serializer):
+    keep_anyway = serializers.BooleanField(
+        default=False, help_text="Save an offer that didn't pass our checks, as a record."
+    )
+
+
+class GuideSourceSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    url = serializers.URLField()
+
+
+class GuideStepSerializer(serializers.Serializer):
+    title = serializers.CharField()
+    detail = serializers.CharField()
+    sources = GuideSourceSerializer(many=True)
+
+
+class JobOfferGuideSerializer(serializers.Serializer):
+    """What a real offer and sponsorship process looks like (apps.jobs.guide)."""
+
+    country = serializers.CharField()
+    country_name = serializers.CharField()
+    steps_written = serializers.BooleanField(help_text="False: only the rules that hold everywhere, for now.")
+    route = serializers.CharField()
+    checked_on = serializers.DateField(allow_null=True)
+    steps = GuideStepSerializer(many=True)
+    red_flags = serializers.ListField(child=serializers.CharField())
+    rules = serializers.ListField(child=serializers.CharField())
