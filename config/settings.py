@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import environ
+from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
 
 from config import guards as _guards
@@ -398,6 +399,10 @@ SPECTACULAR_SETTINGS = {
 
 CORS_ALLOWED_ORIGINS = env("CORS_ALLOWED_ORIGINS")
 CORS_ALLOW_CREDENTIALS = True
+# Browsers only send headers the preflight allows. Without Idempotency-Key here
+# every idempotent write from the web app (facts, destination, plan, uploads)
+# is refused before it leaves the browser.
+CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key")
 
 # --------------------------------------------------------------------------
 # Celery

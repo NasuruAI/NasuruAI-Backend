@@ -23,6 +23,7 @@ import functools
 import hashlib
 import json
 
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
 from rest_framework import status
 from rest_framework.response import Response
@@ -40,6 +41,14 @@ def _request_hash(request) -> str:
         body = ""
     raw = f"{request.method}\n{request.path}\n{body}"
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _storable(data):
+    """The response body as plain JSON. Views may return datetimes, UUIDs or
+    Decimals, which DRF's renderer handles but a JSONField does not."""
+    if not isinstance(data, (dict, list)):
+        return None
+    return json.loads(json.dumps(data, cls=DjangoJSONEncoder))
 
 
 def _error(detail: str, code: str, http_status: int) -> Response:
@@ -84,7 +93,7 @@ def idempotent(required: bool = False):
                             path=request.path[:512],
                             request_hash=fingerprint,
                             response_status=response.status_code,
-                            response_body=response.data if isinstance(response.data, (dict, list)) else None,
+                            response_body=_storable(response.data),
                         )
                 except IntegrityError:
                     # A concurrent request with the same key committed first.

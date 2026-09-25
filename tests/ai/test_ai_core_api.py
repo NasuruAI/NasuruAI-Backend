@@ -1,6 +1,7 @@
 """The /api/ai/v1/ namespace and Idempotency-Key handling."""
 
 import time
+from datetime import UTC, datetime
 
 import pytest
 from django.db import transaction
@@ -46,6 +47,14 @@ class _StrictView(APIView):
     @idempotent(required=True)
     def post(self, request):
         return Response({"ok": True})
+
+
+class _DatedView(APIView):
+    """Returns a raw datetime, as PlanView does with ``chosen_at``."""
+
+    @idempotent()
+    def post(self, request):
+        return Response({"chosen_at": datetime(2026, 9, 25, 10, 0, tzinfo=UTC)})
 
 
 factory = APIRequestFactory()
@@ -132,3 +141,13 @@ def test_concurrent_requests_with_one_key_have_one_effect(ai_user, run_concurren
     bodies = {r.data["id"] for r in results}
     assert len(bodies) == 1, "every caller must see the same, committed response"
     assert sum(1 for r in results if r.get("Idempotent-Replayed") == "true") == 5
+
+
+@pytest.mark.django_db
+def test_a_response_with_a_datetime_is_stored_and_replayed(ai_user):
+    # Storing response.data as-is raised "datetime is not JSON serializable".
+    first = _call(_DatedView, ai_user, {}, key="dated")
+    second = _call(_DatedView, ai_user, {}, key="dated")
+    assert first.status_code == second.status_code == 200
+    assert second.data == {"chosen_at": "2026-09-25T10:00:00Z"}
+    assert second["Idempotent-Replayed"] == "true"
