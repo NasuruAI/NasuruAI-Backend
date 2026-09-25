@@ -3,7 +3,7 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema
-from rest_framework import serializers, status, viewsets
+from rest_framework import status, viewsets
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -14,51 +14,7 @@ from apps.core.idempotency import idempotent
 
 from . import services
 from .models import Plan
-
-
-class PlanSerializer(serializers.ModelSerializer):
-    purchasable = serializers.BooleanField(source="is_purchasable", read_only=True)
-
-    class Meta:
-        model = Plan
-        fields = (
-            "code",
-            "name",
-            "tagline",
-            "price_amount",
-            "currency",
-            "period",
-            "duration_days",
-            "auto_renew",
-            "limits",
-            "features",
-            "purchasable",
-        )
-
-
-class StaffPlanSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Plan
-        fields = (
-            "id",
-            "code",
-            "name",
-            "tagline",
-            "price_amount",
-            "currency",
-            "period",
-            "duration_days",
-            "auto_renew",
-            "limits",
-            "features",
-            "is_active",
-            "display_order",
-        )
-
-
-class CheckoutSerializer(serializers.Serializer):
-    plan = serializers.SlugField()
-    gateway = serializers.CharField(required=False, allow_blank=True)
+from .serializers import CheckoutSerializer, EntitlementsSerializer, PlanSerializer, StaffPlanSerializer
 
 
 def _client_ip(request) -> str | None:
@@ -79,7 +35,7 @@ class PlansView(APIView):
 
 
 class SubscriptionView(APIView):
-    @extend_schema(responses={200: dict})
+    @extend_schema(responses={200: EntitlementsSerializer})
     def get(self, request):
         candidate = candidate_services.get_or_create_candidate(request.user)
         return Response(services.entitlements(candidate))

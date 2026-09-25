@@ -18,7 +18,7 @@ from datetime import timedelta
 from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
-from rest_framework import serializers, status
+from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -28,26 +28,20 @@ from apps.core import audit
 from . import preferences
 from .models import (
     CATEGORY_DESCRIPTIONS,
-    CHOOSABLE_CHANNELS,
     Channel,
     ChannelConfig,
     Notification,
     TelegramLink,
     TelegramLinkToken,
 )
+from .serializers import (
+    InboxResponseSerializer,
+    InboxSerializer,
+    PreferenceUpdateSerializer,
+    QuietHoursSerializer,
+)
 
 LINK_TOKEN_TTL = timedelta(minutes=15)
-
-
-class PreferenceUpdateSerializer(serializers.Serializer):
-    category = serializers.ChoiceField(choices=Notification.Category.choices)
-    channel = serializers.ChoiceField(choices=[(c, c) for c in CHOOSABLE_CHANNELS])
-    enabled = serializers.BooleanField()
-
-
-class QuietHoursSerializer(serializers.Serializer):
-    start = serializers.TimeField(allow_null=True, required=False)
-    end = serializers.TimeField(allow_null=True, required=False)
 
 
 class NotificationPreferencesView(APIView):
@@ -285,24 +279,6 @@ def _reply(config: ChannelConfig, chat_id: str, text: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-class InboxSerializer(serializers.ModelSerializer):
-    category_display = serializers.CharField(source="get_category_display", read_only=True)
-
-    class Meta:
-        model = Notification
-        fields = (
-            "id",
-            "category",
-            "category_display",
-            "subject",
-            "body",
-            "action_url",
-            "read_at",
-            "created_at",
-        )
-        read_only_fields = fields
-
-
 class InboxView(APIView):
     """The in-app record of everything this user has been told.
 
@@ -313,7 +289,7 @@ class InboxView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(responses={200: InboxSerializer(many=True)})
+    @extend_schema(responses={200: InboxResponseSerializer})
     def get(self, request):
         rows = Notification.objects.filter(recipient=request.user, channel=Channel.IN_APP).order_by(
             "-created_at"
