@@ -237,8 +237,10 @@ ROUTES: list[dict[str, Any]] = [
             (
                 "NG",
                 "blocked",
-                "Since 1 January 2026, F, M and J visas and immigrant visas are suspended for "
-                "Nigerian nationals under a partial travel ban. Check the listed exceptions before applying.",
+                (
+                    "Since 1 January 2026, F, M and J visas and immigrant visas are suspended for "
+                    "Nigerian nationals under a partial travel ban. Check the listed exceptions before applying."
+                ),
                 date(2026, 1, 1),
             ),
         ],

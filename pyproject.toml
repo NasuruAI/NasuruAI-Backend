@@ -66,9 +66,9 @@ dependencies = [
 # Installed by `uv sync` locally, excluded from the image by `--no-dev`.
 dev = [
     "pytest==9.1.1",
-    "pytest-django==4.11.1",
+    "pytest-django==4.14.0",
     "factory-boy==3.3.3",
-    "ruff==0.12.11",
+    "ruff==0.16.8",
     "pytest-cov==7.1.0",              # coverage gate in CI
     # Type checking: run by the pre-commit hook and CI.
     "mypy==2.3.1",
@@ -102,8 +102,7 @@ select = [
     "RET501", "RET502", "RET503",  # inconsistent returns
     "S",      # bandit security rules; every exception is annotated with its reason
 ]
-# UP038: isinstance((int, float)) is idiomatic and reads better than a union here.
-ignore = ["E501", "B008", "UP038"]
+ignore = ["E501", "B008"]
 
 [tool.ruff.lint.per-file-ignores]
 "*/migrations/*" = ["E", "F", "I", "UP", "B", "S"]

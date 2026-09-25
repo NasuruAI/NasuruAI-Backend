@@ -76,14 +76,18 @@ POSTS: list[dict[str, Any]] = [
         "faqs": [
             (
                 "How long does a transcript take?",
-                "It varies enormously by institution, and nobody can promise you a date. That is "
-                "exactly why you request it first rather than last.",
+                (
+                    "It varies enormously by institution, and nobody can promise you a date. That is "
+                    "exactly why you request it first rather than last."
+                ),
             ),
             (
                 "Is a statement of result the same as a transcript?",
-                "No. A statement of result says what you scored; an official transcript is the "
-                "full record, issued and sealed by the institution. Most applications want the "
-                "second one.",
+                (
+                    "No. A statement of result says what you scored; an official transcript is the "
+                    "full record, issued and sealed by the institution. Most applications want the "
+                    "second one."
+                ),
             ),
         ],
         "meta_title": "Get your transcript first, then apply",
@@ -168,15 +172,19 @@ have been unnecessary.
         "faqs": [
             (
                 "If tuition is free, what do I actually pay for?",
-                "Somewhere to live, food, travel, insurance where it is required, document "
-                "translation, and a language test where the course needs one. Those vary by "
-                "school and by city and they change, so ask us for the current figures.",
+                (
+                    "Somewhere to live, food, travel, insurance where it is required, document "
+                    "translation, and a language test where the course needs one. Those vary by "
+                    "school and by city and they change, so ask us for the current figures."
+                ),
             ),
             (
                 "What is proof of funds?",
-                "Showing that money exists in an account, often for some minimum period before "
-                "you apply. You are not asked to spend it. Money deposited days before a decision "
-                "can fail the requirement even when the amount is right.",
+                (
+                    "Showing that money exists in an account, often for some minimum period before "
+                    "you apply. You are not asked to spend it. Money deposited days before a decision "
+                    "can fail the requirement even when the amount is right."
+                ),
             ),
         ],
         "meta_title": "Tuition-free is not the same as free",
@@ -255,15 +263,19 @@ departure.
         "faqs": [
             (
                 "Can I start the visa before I have an admission letter?",
-                "No. A study visa is an application to go and study a named course at a named "
-                "institution that has agreed to take you. Without the letter there is nothing to "
-                "apply about.",
+                (
+                    "No. A study visa is an application to go and study a named course at a named "
+                    "institution that has agreed to take you. Without the letter there is nothing to "
+                    "apply about."
+                ),
             ),
             (
                 "What should make me walk away from an agent?",
-                "An offer to start the visa before you hold an admission letter, a promised "
-                "outcome of any kind, or a large fee for a school they will name later with no "
-                "written list of what it requires.",
+                (
+                    "An offer to start the visa before you hold an admission letter, a promised "
+                    "outcome of any kind, or a large fee for a school they will name later with no "
+                    "written list of what it requires."
+                ),
             ),
         ],
         "style_override_reason": (

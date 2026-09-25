@@ -84,9 +84,9 @@ def build_profile(candidate, job) -> Profile:
     work = sorted(by_kind.get("work", []), key=lambda pair: _date_key(pair[1]), reverse=True)
     education = sorted(
         by_kind.get("education", []),
-        key=lambda pair: _LEVEL_ORDER.index(pair[1].get("level"))
-        if pair[1].get("level") in _LEVEL_ORDER
-        else 0,
+        key=lambda pair: (
+            _LEVEL_ORDER.index(pair[1].get("level")) if pair[1].get("level") in _LEVEL_ORDER else 0
+        ),
         reverse=True,
     )
     location = ", ".join(
