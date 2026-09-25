@@ -4,23 +4,26 @@
 #
 # Local hooks on purpose: they use the exact tool versions pinned in uv.lock,
 # so the hook, CI and `make lint` can never disagree about a result.
+#
+# --locked, not --frozen: CI sets UV_LOCKED=1 for every uv command, and uv
+# refuses --frozen alongside it. --locked also fails on a stale uv.lock.
 repos:
   - repo: local
     hooks:
       - id: ruff-check
         name: ruff (lint)
-        entry: uv run --frozen ruff check --force-exclude
+        entry: uv run --locked ruff check --force-exclude
         language: system
         types: [python]
       - id: ruff-format
         name: ruff (format)
-        entry: uv run --frozen ruff format --check --force-exclude
+        entry: uv run --locked ruff format --check --force-exclude
         language: system
         types: [python]
       - id: mypy
         name: mypy (types)
         # Whole-program: a change in one module can break the types of another.
-        entry: uv run --frozen mypy apps config
+        entry: uv run --locked mypy apps config
         language: system
         types: [python]
         pass_filenames: false

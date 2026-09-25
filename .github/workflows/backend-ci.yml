@@ -88,7 +88,9 @@ jobs:
         # Every package in uv.lock, dev tools included, checked against the
         # PyPI advisory database. uv.lock pins everything, so --no-deps is exact.
         run: |
-          uv export --no-hashes --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
+          # --color never: FORCE_COLOR would put escape codes in the header comment,
+          # which pip-audit then fails to parse.
+          uv export --color never --no-hashes --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
           uvx pip-audit==2.10.1 --requirement "$RUNNER_TEMP/requirements.txt" \
             --disable-pip --no-deps --strict --progress-spinner off
       - name: Secrets in the git history (gitleaks)

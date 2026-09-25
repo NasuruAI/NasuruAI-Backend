@@ -31,15 +31,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential libpq-dev curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.11.16 /uv /usr/local/bin/uv
-
 # Dependencies first, application code second: editing a view should not
 # invalidate the dependency layer. --locked fails the build if uv.lock is out
 # of step with pyproject.toml, rather than quietly resolving something else.
+#
+# uv is mounted for this step only, never copied in: the running app doesn't
+# need it, and a build tool left in the image is attack surface the
+# vulnerability scan rightly counts. The base image's pip goes for the same
+# reason: the app runs from /opt/venv, which has no pip (hence the full path;
+# `python` on PATH is the venv's).
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
+    --mount=from=ghcr.io/astral-sh/uv:0.11.16,source=/uv,target=/bin/uv \
     uv sync --locked --no-dev --no-install-project \
-    && apt-get purge -y build-essential && apt-get autoremove -y
+    && apt-get purge -y build-essential && apt-get autoremove -y \
+    && /usr/local/bin/python3 -m pip uninstall --yes pip
 
 COPY . .
 

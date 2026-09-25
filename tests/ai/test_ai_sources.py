@@ -13,6 +13,7 @@ from apps.sources.models import Fact, FreshnessLog, FxRate, ReviewItem, Source
 from apps.taskq import api as taskq
 from apps.taskq.errors import Waiting
 from apps.taskq.models import ClockTimestamp, TaskRun
+from apps.taskq.ratelimit import TokenBucket
 from apps.taskq.worker import execute
 
 pytestmark = pytest.mark.django_db
@@ -132,9 +133,12 @@ def test_network_errors_are_retryable(web):
         fetch.fetch(URL)
 
 
-def test_an_open_circuit_makes_the_task_wait_instead_of_calling(web, redis, settings):
+def test_an_open_circuit_makes_the_task_wait_instead_of_calling(web, redis, settings, monkeypatch):
     settings.SOURCES_RATE_LIMIT_ENABLED = True
-    settings.SOURCES_REQUESTS_PER_SECOND_PER_HOST = 1000  # isolate the breaker from the rate limit
+    # Isolate the breaker from the rate limit. A high rate isn't enough: the
+    # bucket refills per millisecond with a burst of 2, and these mocked fetches
+    # are fast enough that a third can land in the same millisecond and wait.
+    monkeypatch.setattr(TokenBucket, "take_or_wait", lambda self, cost=1: None)
     web[URL] = (503, "down")
     for _ in range(5):
         with pytest.raises(fetch.FetchFailed):
