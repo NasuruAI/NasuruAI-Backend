@@ -50,7 +50,7 @@ dependencies = [
     # --- Security / ops ---
     "cryptography==50.0.1",           # gateway key encryption at rest
     "django-ratelimit==4.1.0",
-    "django-filter==25.1",
+    "django-filter==26.1",
     "drf-spectacular==0.28.0",        # OpenAPI schema for the Next.js client
     "gunicorn==23.0.0",
     "whitenoise==6.9.0",
