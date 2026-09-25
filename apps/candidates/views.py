@@ -66,6 +66,18 @@ class MeView(APIView):
         return Response(MeSerializer(_candidate(request)).data)
 
 
+class OnboardingCompleteView(APIView):
+    """The last onboarding step's "Build my plan". Completing twice is fine."""
+
+    @extend_schema(request=None, responses=MeSerializer)
+    def post(self, request):
+        try:
+            candidate = services.complete_onboarding(_candidate(request))
+        except services.OnboardingIncomplete as exc:
+            return _error(exc, status.HTTP_400_BAD_REQUEST)
+        return Response(MeSerializer(candidate).data)
+
+
 class ConfirmedProfileView(APIView):
     """Exactly what the rules engine sees. Shown to the candidate on request:
     no hidden inputs."""

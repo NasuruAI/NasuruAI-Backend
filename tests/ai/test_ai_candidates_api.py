@@ -182,3 +182,18 @@ def test_the_candidate_can_see_exactly_what_the_rules_see(ai_client, candidate):
     body = ai_client.get(f"{BASE}/me/profile/").json()
     assert body["skills"] == ["SQL"]
     assert body["profile_version"] == 1
+
+
+def test_onboarding_completes_once_a_destination_is_chosen(ai_client, candidate):
+    url = f"{BASE}/me/onboarding/complete/"
+    refused = ai_client.post(url)
+    assert (refused.status_code, refused.json()["code"]) == (400, "no_destination")
+    assert ai_client.get(f"{BASE}/me/").json()["onboarding_completed_at"] is None
+
+    services.choose_destination(candidate, "DE")
+    first = ai_client.post(url)
+    assert first.status_code == 200
+    completed_at = first.json()["onboarding_completed_at"]
+    assert completed_at is not None
+    # A second "Build my plan" keeps the first completion time.
+    assert ai_client.post(url).json()["onboarding_completed_at"] == completed_at

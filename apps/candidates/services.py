@@ -530,6 +530,22 @@ def save_questionnaire(candidate, changes: dict) -> Questionnaire:
 # ---------------------------------------------------------------------------
 
 
+class OnboardingIncomplete(ProfileError):
+    code = "no_destination"
+
+
+def complete_onboarding(candidate: Candidate) -> Candidate:
+    """Mark onboarding finished (web.md §4, step 7). Idempotent: the first
+    completion time stands. Needs a destination: the last step shows its results."""
+    if active_destination(candidate) is None:
+        raise OnboardingIncomplete("Choose a destination first.")
+    Candidate.objects.filter(pk=candidate.pk, onboarding_completed_at__isnull=True).update(
+        onboarding_completed_at=timezone.now()
+    )
+    candidate.refresh_from_db(fields=["onboarding_completed_at"])
+    return candidate
+
+
 def active_destination(candidate) -> DestinationChoice | None:
     return candidate.destinations.filter(active=True).first()
 

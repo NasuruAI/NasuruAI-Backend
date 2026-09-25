@@ -79,6 +79,11 @@ urlpatterns = [
     # The candidate's own profile (docs/nasuru-ai/prd.md M0, M1).
     path("me/", candidate_views.MeView.as_view(), name="me"),
     path("me/profile/", candidate_views.ConfirmedProfileView.as_view(), name="me-profile"),
+    path(
+        "me/onboarding/complete/",
+        candidate_views.OnboardingCompleteView.as_view(),
+        name="me-onboarding-complete",
+    ),
     path("me/documents/", candidate_views.DocumentListView.as_view(), name="me-documents"),
     path(
         "me/documents/expiring/",
