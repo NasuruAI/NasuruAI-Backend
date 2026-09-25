@@ -4,7 +4,7 @@ task queue and candidate support. Each is gated on a named AdminProfile flag."""
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import serializers, status
+from rest_framework import status
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -13,6 +13,7 @@ from apps.accounts.permissions import HasAdminPermission
 from apps.candidates.models import Candidate
 
 from . import services
+from .serializers import OpsExtendSerializer, OpsReasonSerializer, OpsReplaySerializer
 
 _AI_FLAGS = ("can_research", "can_moderate_listings", "can_operate_ai", "can_support_candidates")
 
@@ -38,19 +39,6 @@ class _Operate(APIView):
 class _Support(APIView):
     permission_classes = [HasAdminPermission]
     required_admin_permission = "can_support_candidates"
-
-
-class OpsReplaySerializer(serializers.Serializer):
-    ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=200)
-
-
-class OpsReasonSerializer(serializers.Serializer):
-    reason = serializers.CharField(min_length=10, max_length=500)
-
-
-class OpsExtendSerializer(serializers.Serializer):
-    days = serializers.IntegerField(min_value=1, max_value=90)
-    reason = serializers.CharField(min_length=10, max_length=500)
 
 
 class OverviewView(APIView):

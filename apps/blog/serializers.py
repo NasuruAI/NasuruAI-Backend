@@ -550,3 +550,33 @@ class CommentModerationSerializer(serializers.Serializer):
 
 class AgencyReplySerializer(serializers.Serializer):
     body = serializers.CharField(max_length=4000)
+
+
+class AiRequestSerializer(serializers.Serializer):
+    """One envelope for every assist, because they share a permission,
+    a throttle, and the same "this is a suggestion" contract."""
+
+    task = serializers.ChoiceField(choices=["outline", "draft", "seo", "titles", "rewrite", "review"])
+    topic = serializers.CharField(required=False, allow_blank=True, max_length=300)
+    audience_note = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    must_cover = serializers.CharField(required=False, allow_blank=True, max_length=1000)
+    title = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    body = serializers.CharField(required=False, allow_blank=True, max_length=60000)
+    instruction = serializers.CharField(required=False, allow_blank=True, max_length=1000)
+    outline = serializers.JSONField(required=False)
+    words = serializers.IntegerField(required=False, min_value=300, max_value=3000, default=1100)
+
+    def validate(self, attrs):
+        task = attrs["task"]
+        needs = {
+            "outline": ["topic"],
+            "draft": ["outline"],
+            "seo": ["title", "body"],
+            "titles": ["body"],
+            "rewrite": ["body", "instruction"],
+            "review": ["body"],
+        }[task]
+        missing = [field for field in needs if not attrs.get(field)]
+        if missing:
+            raise serializers.ValidationError(dict.fromkeys(missing, "Required for this task."))
+        return attrs

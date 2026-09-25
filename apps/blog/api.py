@@ -16,7 +16,7 @@ from django.http import Http404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
-from rest_framework import serializers, status, viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -39,6 +39,7 @@ from .serializers import (
     AdminCommentSerializer,
     AdminPostSerializer,
     AgencyReplySerializer,
+    AiRequestSerializer,
     AuthorPageSerializer,
     AuthorProfileSerializer,
     BlogSettingsSerializer,
@@ -800,36 +801,6 @@ class AdminFaqViewSet(viewsets.ModelViewSet):
 
 class AiAssistThrottle(ScopedRateThrottle):
     scope = "blog_ai"
-
-
-class AiRequestSerializer(serializers.Serializer):
-    """One envelope for every assist, because they share a permission,
-    a throttle, and the same "this is a suggestion" contract."""
-
-    task = serializers.ChoiceField(choices=["outline", "draft", "seo", "titles", "rewrite", "review"])
-    topic = serializers.CharField(required=False, allow_blank=True, max_length=300)
-    audience_note = serializers.CharField(required=False, allow_blank=True, max_length=500)
-    must_cover = serializers.CharField(required=False, allow_blank=True, max_length=1000)
-    title = serializers.CharField(required=False, allow_blank=True, max_length=200)
-    body = serializers.CharField(required=False, allow_blank=True, max_length=60000)
-    instruction = serializers.CharField(required=False, allow_blank=True, max_length=1000)
-    outline = serializers.JSONField(required=False)
-    words = serializers.IntegerField(required=False, min_value=300, max_value=3000, default=1100)
-
-    def validate(self, attrs):
-        task = attrs["task"]
-        needs = {
-            "outline": ["topic"],
-            "draft": ["outline"],
-            "seo": ["title", "body"],
-            "titles": ["body"],
-            "rewrite": ["body", "instruction"],
-            "review": ["body"],
-        }[task]
-        missing = [field for field in needs if not attrs.get(field)]
-        if missing:
-            raise serializers.ValidationError(dict.fromkeys(missing, "Required for this task."))
-        return attrs
 
 
 class AiAssistView(APIView):
