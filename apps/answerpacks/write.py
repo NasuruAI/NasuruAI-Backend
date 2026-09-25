@@ -137,6 +137,8 @@ class Grounded:
     fact_ids: list[str]
     cites_job: bool
     problems: list[str]
+    #: Each sentence kept, with what it rests on: [{"sentence", "sources"}].
+    claims: list[dict]
 
     @property
     def flagged(self) -> bool:
@@ -195,14 +197,30 @@ def grounded(
             break
     if written is None or not written.answer.strip():
         return None
+    text = _trim(written.answer.strip(), limit)
     return Grounded(
-        text=_trim(written.answer.strip(), limit),
+        text=text,
         fact_ids=sorted(
             {source for claim in written.claims for source in claim.sources if source in allowed}
         ),
         cites_job=any("job" in claim.sources for claim in written.claims),
         problems=problems,
+        claims=sentence_claims(text, written.claims, allowed),
     )
+
+
+def sentence_claims(text: str, claims: list[Claim], allowed: set[str]) -> list[dict]:
+    """The text's sentences in order, each with the sources its claim cites
+    (only facts we supplied, or "job"); none when the writer gave none."""
+    by_sentence = {" ".join(claim.sentence.split()): claim for claim in claims}
+    result = []
+    for sentence in sentences(text):
+        claim = by_sentence.get(sentence) or next(
+            (c for s, c in by_sentence.items() if sentence in s or s in sentence), None
+        )
+        sources = [source for source in (claim.sources if claim else []) if source in allowed | {"job"}]
+        result.append({"sentence": sentence, "sources": list(dict.fromkeys(sources))})
+    return result
 
 
 def _you_answer(guidance: str) -> dict:
@@ -211,6 +229,7 @@ def _you_answer(guidance: str) -> dict:
         "value": "",
         "source": "",
         "fact_ids": [],
+        "claims": [],
         "flagged": False,
         "guidance": guidance,
     }
@@ -238,6 +257,7 @@ def write(item: FormField, facts: list[dict], job, *, subject: str = "") -> dict
         "value": result.text,
         "source": result.source,
         "fact_ids": result.fact_ids,
+        "claims": result.claims,
         "flagged": result.flagged,
         "guidance": result.guidance,
     }

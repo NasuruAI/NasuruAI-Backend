@@ -15,6 +15,8 @@ checks the quota first only to fail fast; the conditional update in
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -23,9 +25,11 @@ from apps.billing.models import UsageLedger
 from apps.candidates import services as candidate_services
 from apps.candidates import vault
 from apps.candidates.models import DESTINATIONS, ProfileFact
+from apps.jobs import services as job_services
 from apps.taskq.api import enqueue
 
 from . import documents, extract, render
+from .extension import find_job
 from .models import Answer, AnswerPack, FormField, FormSchema, GeneratedDocument
 from .signals import pack_ready
 
@@ -40,6 +44,10 @@ class PackError(Exception):
 
 class NotEditable(PackError):
     code = "not_editable"
+
+
+class CannotRegenerate(PackError):
+    code = "cannot_regenerate"
 
 
 def charge_key(candidate_id, job_id) -> str:
@@ -142,6 +150,7 @@ def set_status(pack_id, status: str, schema_id=None) -> None:
 
 def store_answers(pack_id, answers: list[dict]) -> int:
     for item in answers:
+        written = item["kind"] == Answer.Kind.WRITTEN
         Answer.objects.update_or_create(
             pack_id=pack_id,
             field_id=item["field_id"],
@@ -150,6 +159,8 @@ def store_answers(pack_id, answers: list[dict]) -> int:
                 "value": item.get("value", ""),
                 "source": item.get("source", "")[:300],
                 "fact_ids": item.get("fact_ids", []),
+                "claims": item.get("claims", []),
+                "draft": item.get("value", "") if written else "",
                 "guidance": item.get("guidance", ""),
                 "flagged": item.get("flagged", False),
             },
@@ -209,9 +220,152 @@ def edit_answer(candidate, pack_id, answer_id, value: str) -> Answer:
     limit = answer.field.max_length
     if limit and len(value) > limit:
         raise NotEditable(f"This field takes at most {limit} characters.")
-    answer.value, answer.edited, answer.flagged = value, True, False
-    answer.save(update_fields=["value", "edited", "flagged", "updated_at"])
+    # Going back to our draft word for word is not an edit; ``flagged`` stays
+    # with the draft, so it applies again then.
+    answer.value = value
+    answer.edited = not (answer.draft and value == answer.draft)
+    answer.save(update_fields=["value", "edited", "updated_at"])
     return answer
+
+
+def regenerate(candidate, pack_id, answer_id, *, owner=None) -> Answer:
+    """Write a written answer again. The text it replaces is kept in
+    ``previous`` to compare. Asking while one is running returns the same."""
+    answer = (
+        Answer.objects.select_related("field", "pack")
+        .filter(pk=answer_id, pack_id=pack_id, pack__candidate=candidate)
+        .first()
+    )
+    if answer is None:
+        raise Answer.DoesNotExist
+    if answer.task_id is not None:
+        return answer
+    if answer.pack.status != AnswerPack.Status.READY:
+        raise CannotRegenerate("Wait for the pack to finish first.")
+    if answer.field.category != FormField.Category.FREE_TEXT:
+        raise CannotRegenerate("Only written answers can be written again.")
+    if answer.regenerations >= Answer.MAX_REGENERATIONS:
+        raise CannotRegenerate(
+            f"This answer has been written {Answer.MAX_REGENERATIONS + 1} times. Edit it yourself from here."
+        )
+    with transaction.atomic():
+        enqueued = enqueue(
+            "answerpacks.rewrite",
+            {"answer_id": str(answer.pk)},
+            singleflight_key=f"answerpacks.rewrite:{answer.pk}",
+            owner=owner,
+            subject=f"candidate:{candidate.pk}",
+        )
+        updated = Answer.objects.filter(pk=answer.pk, task_id__isnull=True).update(
+            task_id=enqueued.id, updated_at=timezone.now()
+        )
+    answer.refresh_from_db()
+    if not updated and answer.task_id is None:  # pragma: no cover - finished in between
+        raise CannotRegenerate("That changed while you asked. Try again.")
+    return answer
+
+
+def store_rewrite(answer_id, result: dict | None) -> str:
+    """The new text, with the one it replaces kept in ``previous``. Without a
+    usable rewrite the answer stays as it was."""
+    answer = Answer.objects.get(pk=answer_id)
+    if answer.task_id is None:
+        return "nothing to do"
+    changes: dict = {"task_id": None, "updated_at": timezone.now()}
+    if result is not None and result["kind"] == Answer.Kind.WRITTEN:
+        changes.update(
+            kind=Answer.Kind.WRITTEN,
+            previous=answer.value,
+            value=result["value"],
+            draft=result["value"],
+            source=result["source"][:300],
+            fact_ids=result["fact_ids"],
+            claims=result["claims"],
+            flagged=result["flagged"],
+            guidance=result["guidance"],
+            edited=False,
+            regenerations=answer.regenerations + 1,
+        )
+        outcome = "rewritten"
+    else:
+        outcome = "unchanged"
+    Answer.objects.filter(pk=answer_id).update(**changes)
+    return outcome
+
+
+# ---------------------------------------------------------------------------
+# A pack from any job link (web.md §8.2)
+# ---------------------------------------------------------------------------
+
+#: Application systems behind a sign-in: only the extension, on the page, can read them.
+SIGN_IN_SYSTEMS = {
+    "myworkdayjobs.com": "Workday",
+    "myworkdaysite.com": "Workday",
+    "successfactors.com": "SuccessFactors",
+    "successfactors.eu": "SuccessFactors",
+    "taleo.net": "Taleo",
+    "icims.com": "iCIMS",
+    "oraclecloud.com": "Oracle",
+    "brassring.com": "BrassRing",
+}
+#: Public job boards we read forms from, once the job is one we list.
+PUBLIC_BOARDS = {
+    "boards.greenhouse.io": "Greenhouse",
+    "job-boards.greenhouse.io": "Greenhouse",
+    "jobs.lever.co": "Lever",
+    "jobs.ashbyhq.com": "Ashby",
+}
+
+
+class LinkNotUsable(PackError):
+    """``code``: ``needs_extension`` (behind a sign-in), ``not_listed`` (a
+    public board, but not a job we've checked), ``unknown_site`` or
+    ``failed_checks``. ``system`` names the application system when known."""
+
+    def __init__(self, code: str, message: str, system: str = ""):
+        super().__init__(message)
+        self.code, self.system = code, system
+
+
+def _system(host: str, systems: dict[str, str]) -> str:
+    return next(
+        (name for domain, name in systems.items() if host == domain or host.endswith("." + domain)), ""
+    )
+
+
+def pack_for_url(candidate, url: str, *, owner=None) -> tuple[AnswerPack, bool]:
+    """A pack for the job behind a pasted link, when it's a job we list.
+    Otherwise :class:`LinkNotUsable` says why and what to do instead."""
+    host = (urlsplit(url if "://" in url else f"https://{url}").hostname or "").lower().removeprefix("www.")
+    job = find_job(url)
+    if job is not None:
+        listed = job_services.listing_queryset(include_caution=True).filter(pk=job.pk).first()
+        if listed is None:
+            raise LinkNotUsable(
+                "failed_checks",
+                "This job didn't pass our checks, so we won't prepare answers for it. "
+                "If you have an offer from them, check it with the offer checker.",
+            )
+        return request_pack(candidate, listed, owner=owner)
+    if system := _system(host, SIGN_IN_SYSTEMS):
+        raise LinkNotUsable(
+            "needs_extension",
+            f"This form is on {system}, which needs you to sign in. Open it with the Nasuru extension "
+            "and it answers the form on the page.",
+            system,
+        )
+    if system := _system(host, PUBLIC_BOARDS):
+        raise LinkNotUsable(
+            "not_listed",
+            f"We haven't checked this {system} job yet, so we can't prepare a full pack here. "
+            "The Nasuru extension fills your details on the page, and we check new jobs every day.",
+            system,
+        )
+    raise LinkNotUsable(
+        "unknown_site",
+        "We don't recognise this site's application form. The Nasuru extension can still fill your "
+        "details on the page.",
+    )
 
 
 # ---------------------------------------------------------------------------

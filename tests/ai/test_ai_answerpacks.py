@@ -375,3 +375,125 @@ def test_schema_fields_keep_the_forms_order(job, ai_client, candidate):
     build(ai_client, job)
     orders = list(FormField.objects.values_list("order", flat=True))
     assert orders == sorted(orders) and len(orders) == 19
+
+
+# --- The pack screen: sources, versions, Regenerate (web.md §8.1) ------------------------------
+
+
+def test_written_answers_keep_each_sentences_sources_and_the_facts_behind_them(
+    ai_client, candidate, job, fake_llm
+):
+    fake_llm.script(write.WRITE_PURPOSE, good_answer(candidate))
+    pack = build(ai_client, job)
+    why = rows(pack)["Why do you want to work at Acme?"]
+    fact = work_fact(candidate)
+    assert why["claims"] == [
+        {"sentence": "I have worked as a data analyst at First Bank since 2019.", "sources": [fact]},
+        {"sentence": "Acme's focus on data is why I am applying.", "sources": ["job"]},
+    ]
+    assert why["fact_ids"] == [fact] and why["draft"] == why["value"] and why["previous"] == ""
+    cited = {item["id"]: item for item in pack["facts"]}
+    assert cited[fact]["kind"] == "work" and cited[fact]["data"]["employer"] == "First Bank"
+    assert pack["progress"] is None
+
+
+def test_an_edit_keeps_our_draft_and_going_back_to_it_is_not_an_edit(ai_client, candidate, job, fake_llm):
+    fake_llm.script(write.WRITE_PURPOSE, good_answer(candidate))
+    pack = build(ai_client, job)
+    why = rows(pack)["Why do you want to work at Acme?"]
+    url = f"{BASE}/me/answer-packs/{pack['id']}/answers/{why['id']}/"
+    mine = ai_client.patch(url, {"value": "My own words."}, format="json").data
+    assert (mine["value"], mine["edited"], mine["draft"]) == ("My own words.", True, why["value"])
+    back = ai_client.patch(url, {"value": why["draft"]}, format="json").data
+    assert back["edited"] is False and back["value"] == why["value"]
+
+
+def test_regenerate_keeps_what_it_replaces_and_is_capped(ai_client, candidate, job, fake_llm):
+    second = good_answer(
+        candidate,
+        "I have been a data analyst at First Bank since 2019. Acme's data work is why I am applying.",
+    )
+    fake_llm.script(write.WRITE_PURPOSE, good_answer(candidate), second)
+    pack = build(ai_client, job)
+    why = rows(pack)["Why do you want to work at Acme?"]
+    url = f"{BASE}/me/answer-packs/{pack['id']}/answers/{why['id']}/regenerate/"
+    started = ai_client.post(url)
+    assert started.status_code == 202 and started.data["regenerating"] is True
+    assert ai_client.post(url).status_code == 202  # asking again while it runs is the same rewrite
+    settle()
+    again = rows(ai_client.get(f"{BASE}/me/answer-packs/{pack['id']}/").data)[
+        "Why do you want to work at Acme?"
+    ]
+    assert again["value"].startswith("I have been a data analyst") and again["previous"] == why["value"]
+    assert (again["regenerating"], again["regenerations_left"], again["edited"]) == (False, 2, False)
+    assert len(fake_llm.calls(write.WRITE_PURPOSE)) == 2
+
+    Answer.objects.filter(pk=why["id"]).update(regenerations=Answer.MAX_REGENERATIONS)
+    capped = ai_client.post(url)
+    assert capped.status_code == 400 and capped.data["code"] == "cannot_regenerate"
+    company = rows(pack)["Current Company"]
+    not_written = ai_client.post(f"{BASE}/me/answer-packs/{pack['id']}/answers/{company['id']}/regenerate/")
+    assert not_written.status_code == 400
+    assert rows(pack)["Current Company"]["regenerations_left"] == 0
+
+
+def test_a_regenerate_that_cant_write_leaves_the_answer_as_it_was(
+    ai_client, candidate, job, fake_llm, settings
+):
+    fake_llm.script(write.WRITE_PURPOSE, good_answer(candidate))
+    pack = build(ai_client, job)
+    why = rows(pack)["Why do you want to work at Acme?"]
+    settings.AI_LLM_BACKEND, settings.ANTHROPIC_API_KEY = "anthropic", ""
+    ai_client.post(f"{BASE}/me/answer-packs/{pack['id']}/answers/{why['id']}/regenerate/")
+    settle()
+    after = Answer.objects.get(pk=why["id"])
+    assert (after.value, after.task_id, after.regenerations, after.previous) == (why["value"], None, 0, "")
+
+
+# --- A pack from a pasted link (web.md §8.2) ---------------------------------------------------
+
+
+def test_a_link_to_a_job_we_list_gets_its_pack(ai_client, candidate, job):
+    first = ai_client.post(f"{BASE}/me/answer-packs/from-url/", {"url": job.apply_url}, format="json")
+    assert first.status_code == 202, first.data
+    bare = job.apply_url.removeprefix("https://")
+    again = ai_client.post(f"{BASE}/me/answer-packs/from-url/", {"url": bare}, format="json")
+    assert again.status_code == 200 and again.data["id"] == first.data["id"]
+
+
+@pytest.mark.parametrize(
+    ("url", "code", "system"),
+    [
+        (
+            "https://acme.wd3.myworkdayjobs.com/en-US/careers/job/Lagos/Analyst_R123",
+            "needs_extension",
+            "Workday",
+        ),
+        ("https://jobs.lever.co/other/0d1e", "not_listed", "Lever"),
+        ("https://careers.example.com/jobs/42", "unknown_site", ""),
+    ],
+)
+def test_a_link_we_cant_prepare_says_why_and_what_to_do(ai_client, candidate, job, url, code, system):
+    response = ai_client.post(f"{BASE}/me/answer-packs/from-url/", {"url": url}, format="json")
+    assert response.status_code == 400 and (response.data["code"], response.data["system"]) == (code, system)
+    assert "extension" in response.data["detail"]
+    assert not AnswerPack.objects.exists()
+
+
+def test_a_link_to_a_hidden_job_or_not_a_link_is_refused(ai_client, candidate, job):
+    Job.objects.filter(pk=job.pk).update(hidden_by_moderator=True)
+    hidden = ai_client.post(f"{BASE}/me/answer-packs/from-url/", {"url": job.apply_url}, format="json")
+    assert hidden.status_code == 400 and hidden.data["code"] == "failed_checks"
+    assert (
+        ai_client.post(f"{BASE}/me/answer-packs/from-url/", {"url": "not a link"}, format="json").status_code
+        == 400
+    )
+
+
+def test_an_account_without_an_email_gets_a_missing_email_not_a_failed_pack(ai_client, candidate, job):
+    candidate.user.email = None
+    candidate.user.save(update_fields=["email"])
+    pack = build(ai_client, job)
+    assert pack["status"] == "ready"
+    email = rows(pack)["Email"]
+    assert (email["kind"], email["value"]) == ("missing", "")

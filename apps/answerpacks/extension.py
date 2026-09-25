@@ -240,7 +240,7 @@ def match(user, *, url: str, fields: list[dict]) -> dict:
                     "value": matched.value,
                     "source": matched.source,
                     "guidance": matched.guidance,
-                    "flagged": matched.flagged,
+                    "flagged": matched.flagged and not matched.edited,
                     "from": "pack",
                     "fillable": matched.kind in (Answer.Kind.FILLED, Answer.Kind.WRITTEN)
                     and bool(matched.value),

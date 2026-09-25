@@ -197,11 +197,21 @@ urlpatterns = [
         "jobs/<uuid:job_id>/answer-pack/", answerpack_views.RequestPackView.as_view(), name="job-answer-pack"
     ),
     path("me/answer-packs/", answerpack_views.PackListView.as_view(), name="me-answer-packs"),
+    path(
+        "me/answer-packs/from-url/",
+        answerpack_views.PackFromUrlView.as_view(),
+        name="me-answer-pack-from-url",
+    ),
     path("me/answer-packs/<uuid:pack_id>/", answerpack_views.PackDetailView.as_view(), name="me-answer-pack"),
     path(
         "me/answer-packs/<uuid:pack_id>/answers/<uuid:answer_id>/",
         answerpack_views.AnswerView.as_view(),
         name="me-answer-pack-answer",
+    ),
+    path(
+        "me/answer-packs/<uuid:pack_id>/answers/<uuid:answer_id>/regenerate/",
+        answerpack_views.RegenerateView.as_view(),
+        name="me-answer-pack-answer-regenerate",
     ),
     # Interview practice (M5-7).
     path("me/coaching/sessions/", coaching_views.SessionListView.as_view(), name="me-coaching-sessions"),

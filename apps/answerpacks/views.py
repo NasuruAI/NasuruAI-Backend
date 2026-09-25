@@ -27,7 +27,9 @@ from .serializers import (
     ExtensionTokenSerializer,
     GeneratedDocumentRequestSerializer,
     GeneratedDocumentSerializer,
+    LinkNotUsableSerializer,
     MatchRequestSerializer,
+    PackFromUrlSerializer,
     PairRequestSerializer,
 )
 
@@ -46,6 +48,40 @@ class RequestPackView(APIView):
         job = get_object_or_404(job_services.listing_queryset(include_caution=True), pk=job_id)
         try:
             pack, created = services.request_pack(_candidate(request), job, owner=request.user)
+        except billing.QuotaExceeded as exc:
+            return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_402_PAYMENT_REQUIRED)
+        return Response(
+            AnswerPackSerializer(pack).data,
+            status=status.HTTP_202_ACCEPTED if created else status.HTTP_200_OK,
+        )
+
+
+class PackFromUrlView(APIView):
+    """A pack from a pasted job link (web.md §8.2): the job's pack when it's a
+    job we list; otherwise why not, and what to do instead."""
+
+    @extend_schema(
+        request=PackFromUrlSerializer,
+        responses={
+            202: AnswerPackSerializer,
+            200: AnswerPackSerializer,
+            400: LinkNotUsableSerializer,
+            402: dict,
+        },
+    )
+    @idempotent()
+    def post(self, request):
+        body = PackFromUrlSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            pack, created = services.pack_for_url(
+                _candidate(request), body.validated_data["url"], owner=request.user
+            )
+        except services.LinkNotUsable as exc:
+            return Response(
+                {"detail": str(exc), "code": exc.code, "system": exc.system},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         except billing.QuotaExceeded as exc:
             return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_402_PAYMENT_REQUIRED)
         return Response(
@@ -86,6 +122,21 @@ class AnswerView(APIView):
         except services.PackError as exc:
             return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
         return Response(AnswerSerializer(answer).data)
+
+
+class RegenerateView(APIView):
+    """Write a written answer again; the text it replaces is kept to compare."""
+
+    @extend_schema(request=None, responses={202: AnswerSerializer})
+    def post(self, request, pack_id, answer_id):
+        try:
+            answer = services.regenerate(_candidate(request), pack_id, answer_id, owner=request.user)
+        except Answer.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        except services.PackError as exc:
+            return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
+        answer = Answer.objects.select_related("field").get(pk=answer.pk)
+        return Response(AnswerSerializer(answer).data, status=status.HTTP_202_ACCEPTED)
 
 
 class GeneratedDocumentListView(APIView):

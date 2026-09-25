@@ -1,6 +1,12 @@
 """Serializers for answer packs: the pack screen, rows grouped by section."""
 
+from urllib.parse import urlsplit
+
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+
+from apps.candidates.models import ProfileFact
+from apps.taskq.models import TaskRun
 
 from . import documents
 from .models import Answer, AnswerPack, ExtensionToken, FormField, GeneratedDocument
@@ -24,11 +30,19 @@ class FormFieldSerializer(serializers.ModelSerializer):
         )
 
 
+class ClaimSerializer(serializers.Serializer):
+    sentence = serializers.CharField()
+    sources = serializers.ListField(child=serializers.CharField(), help_text='Fact ids, or "job".')
+
+
 class AnswerSerializer(serializers.ModelSerializer):
     field = FormFieldSerializer(read_only=True)
     kind_label = serializers.CharField(source="get_kind_display", read_only=True)
     copyable = serializers.SerializerMethodField()
     characters = serializers.SerializerMethodField()
+    claims = ClaimSerializer(many=True, read_only=True)
+    regenerating = serializers.SerializerMethodField()
+    regenerations_left = serializers.SerializerMethodField()
 
     class Meta:
         model = Answer
@@ -39,11 +53,17 @@ class AnswerSerializer(serializers.ModelSerializer):
             "kind_label",
             "value",
             "source",
+            "fact_ids",
+            "claims",
             "guidance",
             "flagged",
             "edited",
+            "draft",
+            "previous",
             "copyable",
             "characters",
+            "regenerating",
+            "regenerations_left",
         )
 
     def get_copyable(self, obj) -> bool:
@@ -51,6 +71,23 @@ class AnswerSerializer(serializers.ModelSerializer):
 
     def get_characters(self, obj) -> int:
         return len(obj.value)
+
+    def get_regenerating(self, obj) -> bool:
+        return obj.task_id is not None
+
+    def get_regenerations_left(self, obj) -> int:
+        """0 for answers that aren't written ones."""
+        if obj.field.category != FormField.Category.FREE_TEXT:
+            return 0
+        return max(0, Answer.MAX_REGENERATIONS - obj.regenerations)
+
+
+class CitedFactSerializer(serializers.ModelSerializer):
+    """A fact an answer rests on, for the source panel."""
+
+    class Meta:
+        model = ProfileFact
+        fields: tuple[str, ...] = ("id", "kind", "data", "status")
 
 
 class AnswerPackSummarySerializer(serializers.ModelSerializer):
@@ -76,13 +113,28 @@ class AnswerPackSummarySerializer(serializers.ModelSerializer):
         )
 
 
+class PackProgressSerializer(serializers.Serializer):
+    stage = serializers.CharField(required=False)
+    done = serializers.IntegerField(required=False)
+    total = serializers.IntegerField(required=False)
+
+
 class AnswerPackSerializer(AnswerPackSummarySerializer):
     form = serializers.SerializerMethodField()
     counts = serializers.SerializerMethodField()
     sections = serializers.SerializerMethodField()
+    facts = serializers.SerializerMethodField()
+    progress = serializers.SerializerMethodField()
 
     class Meta(AnswerPackSummarySerializer.Meta):
-        fields: tuple[str, ...] = (*AnswerPackSummarySerializer.Meta.fields, "form", "counts", "sections")
+        fields: tuple[str, ...] = (
+            *AnswerPackSummarySerializer.Meta.fields,
+            "form",
+            "counts",
+            "sections",
+            "facts",
+            "progress",
+        )
 
     def _answers(self, obj):
         if not hasattr(obj, "_ordered_answers"):
@@ -108,6 +160,25 @@ class AnswerPackSerializer(AnswerPackSummarySerializer):
                 AnswerSerializer(answer).data
             )
         return [{"section": name, "answers": rows} for name, rows in sections.items()]
+
+    @extend_schema_field(CitedFactSerializer(many=True))
+    def get_facts(self, obj) -> list[dict]:
+        """The facts the answers rest on, for the source panel: the candidate's own only."""
+        ids = {str(fact_id) for answer in self._answers(obj) for fact_id in answer.fact_ids}
+        if not ids:
+            return []
+        facts = ProfileFact.objects.filter(candidate_id=obj.candidate_id, pk__in=ids).order_by(
+            "kind", "created_at"
+        )
+        return list(CitedFactSerializer(facts, many=True).data)
+
+    @extend_schema_field(PackProgressSerializer(allow_null=True))
+    def get_progress(self, obj) -> dict | None:
+        """While building: the stage, and how many fields are answered of how many."""
+        if obj.status in (AnswerPack.Status.READY, AnswerPack.Status.FAILED) or obj.task_id is None:
+            return None
+        progress = TaskRun.objects.filter(pk=obj.task_id).values_list("progress", flat=True).first()
+        return progress or {"stage": obj.status}
 
 
 class GeneratedDocumentRequestSerializer(serializers.Serializer):
@@ -214,3 +285,21 @@ class MatchRequestSerializer(serializers.Serializer):
     url = serializers.URLField(max_length=2000)
     # An API field named 'fields'; max_length goes to the ListSerializer many=True builds.
     fields = PageFieldSerializer(many=True, max_length=200)  # type: ignore[assignment, call-arg]
+
+
+class PackFromUrlSerializer(serializers.Serializer):
+    url = serializers.CharField(max_length=1000, help_text="A job's page or its application form.")
+
+    def validate_url(self, value: str) -> str:
+        value = value.strip()
+        full = value if "://" in value else f"https://{value}"
+        parts = urlsplit(full)
+        if parts.scheme not in ("http", "https") or "." not in (parts.hostname or ""):
+            raise serializers.ValidationError("Paste the whole link, like https://jobs.example.com/123.")
+        return full
+
+
+class LinkNotUsableSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+    code = serializers.ChoiceField(choices=["needs_extension", "not_listed", "unknown_site", "failed_checks"])
+    system = serializers.CharField(help_text="The application system, when we know it (Workday, Lever…).")

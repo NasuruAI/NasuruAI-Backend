@@ -151,3 +151,31 @@ def generate_document(ctx):
 
     ctx.set_progress(stage="formatting")
     return {"status": ctx.step("render", lambda: services.render_document(document.pk, content))}
+
+
+@task("answerpacks.rewrite", queue="llm", max_attempts=4, lease_seconds=120, priority=2)
+def rewrite(ctx):
+    """Regenerate: write one answer again. Free, but capped per answer
+    (``Answer.MAX_REGENERATIONS``); the text it replaces is kept to compare."""
+    answer = (
+        Answer.objects.select_related("field", "pack__candidate", "pack__job__employer")
+        .filter(pk=ctx.payload["answer_id"])
+        .first()
+    )
+    if answer is None or answer.task_id is None:
+        return {"outcome": "nothing to do"}
+    pack = answer.pack
+    facts = services.writer_facts(pack.candidate)
+    try:
+        # A step, so a retry after the write never pays for it twice.
+        result = ctx.step(
+            "write",
+            lambda: write.write(answer.field, facts, pack.job, subject=f"candidate:{pack.candidate_id}"),
+        )
+    except LlmTransientError:
+        if not ctx.is_last_attempt:
+            raise
+        result = None
+    except LlmPermanentError:
+        result = None
+    return {"outcome": ctx.step("store", lambda: services.store_rewrite(answer.pk, result))}

@@ -135,8 +135,14 @@ def _threshold(country: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _answer(kind: str, value: str = "", source: str = "", fact_ids=(), guidance: str = "") -> dict:
-    return {"kind": kind, "value": value, "source": source, "fact_ids": list(fact_ids), "guidance": guidance}
+def _answer(kind: str, value: str | None = "", source: str = "", fact_ids=(), guidance: str = "") -> dict:
+    return {
+        "kind": kind,
+        "value": value or "",
+        "source": source,
+        "fact_ids": list(fact_ids),
+        "guidance": guidance,
+    }
 
 
 def _missing(what: str) -> dict:
@@ -161,7 +167,10 @@ def _personal(item: FormField, text: str, profile: Profile) -> dict:
 
 def _contact(item: FormField, text: str, profile: Profile) -> dict:
     if "mail" in text:
-        return _answer(K.FILLED, profile.email, "Account")
+        # Accounts made with a phone number may have no email yet.
+        return (
+            _answer(K.FILLED, profile.email, "Account") if profile.email else _missing("Your email address")
+        )
     if re.search(r"phone|mobile", text):
         return _answer(K.FILLED, profile.phone, "Account") if profile.phone else _missing("Your phone number")
     if re.search(r"city|location|address|country|based|located", text):

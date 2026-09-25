@@ -163,8 +163,23 @@ class Answer(BaseModel):
     source = models.CharField(max_length=300, blank=True, help_text='e.g. "Profile: work 2021–2026"')
     fact_ids = models.JSONField(default=list, blank=True)
     guidance = models.TextField(blank=True)
-    flagged = models.BooleanField(default=False, help_text="A written answer we couldn't fully verify.")
+    flagged = models.BooleanField(
+        default=False,
+        help_text="Our draft couldn't be fully verified (it stays with the draft, not your edit).",
+    )
     edited = models.BooleanField(default=False, help_text="The candidate changed it.")
+    claims = models.JSONField(
+        default=list,
+        blank=True,
+        help_text='A written answer\'s sentences, each with the fact ids it rests on ("job" for the posting).',
+    )
+    draft = models.TextField(blank=True, help_text="Our latest written text, kept when the candidate edits.")
+    previous = models.TextField(blank=True, help_text="The text before the last Regenerate, to compare.")
+    task_id = models.UUIDField(null=True, blank=True, help_text="A Regenerate in progress.")
+    regenerations = models.PositiveSmallIntegerField(default=0)
+
+    #: Each written answer can be rewritten this many times (each is a model call).
+    MAX_REGENERATIONS = 3
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["pack", "field"], name="one_answer_per_field")]

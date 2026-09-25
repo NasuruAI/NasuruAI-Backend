@@ -381,6 +381,7 @@ SPECTACULAR_SETTINGS = {
         # colliding choice set is named here rather than left as "Kind527Enum".
         "SourceKindEnum": "apps.sources.models.Source.Kind",
         "ProfileFactKindEnum": "apps.candidates.models.ProfileFact.Kind",
+        "ProfileFactStatusEnum": "apps.candidates.models.ProfileFact.Status",
         "DocumentKindEnum": "apps.candidates.models.CandidateDocument.Kind",
         "GeneratedDocumentKindEnum": "apps.answerpacks.models.GeneratedDocument.Kind",
         "ApplicationKindEnum": "apps.tracking.models.Application.Kind",
