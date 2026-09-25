@@ -1,0 +1,8 @@
+# gitleaks findings reviewed and accepted, one fingerprint per line
+# (commit:file:rule:line). Only false positives belong here; a real secret
+# is rotated and removed, never ignored.
+#
+# A dummy key in a test: base64 of "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345". The
+# test now builds it in code; these lines are the history before that.
+f0c176469d3fd12024f29c2ecb92951a1a568c9c:tests/test_deploy_guard.py:generic-api-key:80
+f0c176469d3fd12024f29c2ecb92951a1a568c9c:tests/test_deploy_guard.py:generic-api-key:81
