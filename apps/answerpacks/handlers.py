@@ -179,3 +179,50 @@ def rewrite(ctx):
     except LlmPermanentError:
         result = None
     return {"outcome": ctx.step("store", lambda: services.store_rewrite(answer.pk, result))}
+
+
+@task("answerpacks.tighten_bullet", queue="llm", max_attempts=4, lease_seconds=90, priority=2)
+def tighten_bullet(ctx):
+    """Rewrite one CV bullet tighter, from itself alone (no facts beyond what
+    it already says, so it can't grow a claim). Free, capped per bullet."""
+    document = (
+        GeneratedDocument.objects.select_related("candidate").filter(pk=ctx.payload["document_id"]).first()
+    )
+    if document is None:
+        return {"outcome": "gone"}
+    bullet = services.find_bullet(document.content, ctx.payload["bullet_id"])
+    if bullet is None or not bullet.get("task_id"):
+        return {"outcome": "nothing to do"}
+    original = bullet.get("original") or bullet["text"]
+    subject = f"candidate:{document.candidate_id}"
+
+    def write_and_shape() -> dict | None:
+        # A step's result is stored (so a retry never pays for it twice), so
+        # it must be plain JSON, not the Grounded dataclass grounded() returns.
+        grounded = write.grounded(
+            "Rewrite this CV bullet point to be tighter and more specific, in the same voice, "
+            "without adding anything it doesn't already say.",
+            len(original),
+            [{"id": "original", "text": original}],
+            None,
+            purpose="answerpacks.tighten_bullet",
+            judge_purpose="answerpacks.tighten_bullet_check",
+            subject=subject,
+        )
+        if grounded is None:
+            return None
+        return {"value": grounded.text, "flagged": grounded.flagged}
+
+    try:
+        result = ctx.step("write", write_and_shape)
+    except LlmTransientError:
+        if not ctx.is_last_attempt:
+            raise
+        result = None
+    except LlmPermanentError:
+        result = None
+    return {
+        "outcome": ctx.step(
+            "store", lambda: services.store_tightened(document.pk, ctx.payload["bullet_id"], result)
+        )
+    }

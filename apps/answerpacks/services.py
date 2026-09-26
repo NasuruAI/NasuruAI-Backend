@@ -15,6 +15,7 @@ checks the quota first only to fail fast; the conditional update in
 
 from __future__ import annotations
 
+import copy
 from urllib.parse import urlsplit
 
 from django.db import IntegrityError, transaction
@@ -452,34 +453,68 @@ def build_content(document_id) -> dict | None:
     )
 
 
-def render_document(document_id, content: dict) -> str:
-    """Fit the format's page count (fewer duties per role, older roles first),
-    then store the PDF and the DOCX of the same content."""
-    document = GeneratedDocument.objects.get(pk=document_id)
+def _bullet_cap(content: dict, cap: int) -> dict:
+    """A copy of ``content`` with only the first ``cap`` bullets of each role
+    turned on (older roles two fewer). Nothing is ever removed, only hidden,
+    so every duty is still there to bring back in the editor (principle A5)."""
+    fitted = copy.deepcopy(content)
+    for index, role in enumerate(fitted.get("experience", [])):
+        role_cap = cap if index < 2 else max(0, cap - 2)
+        for position, bullet in enumerate(role.get("bullets", [])):
+            bullet["included"] = position < role_cap
+    return fitted
+
+
+def _fit_to_pages(content: dict, fmt: documents.Format) -> dict:
+    """The most bullets per role that still fit the format's usual page count."""
+    fitted = content
+    for cap in (6, 5, 4, 3, 2, 1, 0):
+        fitted = _bullet_cap(content, cap)
+        _, pages = render.cv_pdf(fitted, fmt.paper)
+        if pages <= fmt.pages:
+            break
+    return fitted
+
+
+def _rerender(document: GeneratedDocument) -> None:
+    """Render `document.content` as it stands (no further fitting: that only
+    happens once, at generation) and store the PDF and DOCX."""
     fmt = documents.format_for(document.country)
-    if content["kind"] == "cover_letter":
+    content = document.content
+    if document.kind == GeneratedDocument.Kind.COVER_LETTER:
         pdf, pages = render.letter_pdf(content, fmt.paper)
-        docx, fitted, over = render.letter_docx(content, fmt.paper), content, pages > 1
+        docx = render.letter_docx(content, fmt.paper)
     else:
-        fitted, over = content, True
-        for bullets in (6, 5, 4, 3, 2, 1, 0):
-            fitted = documents.shrink(content, bullets)
-            pdf, pages = render.cv_pdf(fitted, fmt.paper)
-            if pages <= fmt.pages:
-                over = False
-                break
-        docx = render.cv_docx(fitted, fmt.paper)
+        pdf, pages = render.cv_pdf(content, fmt.paper)
+        docx = render.cv_docx(content, fmt.paper)
+    over = pages > fmt.pages
     vault.save(document.pdf, f"{document.pk}.pdf", document.candidate, pdf)
     vault.save(document.docx, f"{document.pk}.docx", document.candidate, docx)
-    document.content, document.pages, document.over_length = fitted, pages, over
-    document.flagged, document.guidance = bool(content.get("flagged")), content.get("guidance", "")
+    guidance = (content.get("guidance") or "").strip()
     if over:
         limit = "one page" if fmt.pages == 1 else f"{fmt.pages} pages"
-        document.guidance = (
-            document.guidance + f" This runs past the usual {limit}; consider trimming older roles."
-        ).strip()
-    document.status = GeneratedDocument.Status.READY
+        note = f"This runs past the usual {limit}."
+        if document.kind == GeneratedDocument.Kind.CV:
+            note += " Try excluding a bullet, or tightening one."
+        guidance = f"{guidance} {note}".strip()
+    document.pages, document.over_length = pages, over
+    document.flagged, document.guidance = bool(content.get("flagged")), guidance
     document.save()
+
+
+def render_document(document_id, content: dict) -> str:
+    """The first render: for a CV, fit the format's usual page count (fewer
+    duties per role, older roles first — hidden, not deleted); a cover letter
+    renders as written."""
+    document = GeneratedDocument.objects.get(pk=document_id)
+    fitted = (
+        content
+        if content["kind"] == "cover_letter"
+        else _fit_to_pages(content, documents.format_for(document.country))
+    )
+    document.content = fitted
+    document.status = GeneratedDocument.Status.READY
+    _rerender(document)
     return GeneratedDocument.Status.READY
 
 
@@ -501,3 +536,168 @@ def delete_document(document: GeneratedDocument) -> None:
         if stored:
             stored.delete(save=False)
     document.delete()
+
+
+# ---------------------------------------------------------------------------
+# The CV studio editor (web.md §9): sections, bullets, and the summary or the
+# cover letter's body, all edited in place, re-rendered on every change.
+# ---------------------------------------------------------------------------
+
+
+class BulletNotFound(PackError):
+    code = "not_found"
+
+
+class DocumentNotEditable(PackError):
+    code = "document_not_editable"
+
+
+class InvalidOrder(PackError):
+    code = "invalid_order"
+
+
+def find_bullet(content: dict, bullet_id: str) -> dict | None:
+    for role in content.get("experience", []):
+        for bullet in role.get("bullets", []):
+            if bullet.get("id") == bullet_id:
+                return bullet
+    return None
+
+
+def _own_ready_document(candidate, document_id) -> GeneratedDocument:
+    document = GeneratedDocument.objects.filter(pk=document_id, candidate=candidate).first()
+    if document is None:
+        raise GeneratedDocument.DoesNotExist
+    if document.status != GeneratedDocument.Status.READY:
+        raise DocumentNotEditable("Wait for it to finish first.")
+    return document
+
+
+def edit_document_text(candidate, document_id, value: str) -> GeneratedDocument:
+    """The CV's profile summary, or the cover letter's body (paragraphs split
+    on a blank line). The candidate's own words: no longer flagged."""
+    document = _own_ready_document(candidate, document_id)
+    content = document.content
+    if document.kind == GeneratedDocument.Kind.CV:
+        content["summary"] = value.strip()
+    else:
+        paragraphs = [p.strip() for p in value.split("\n\n") if p.strip()]
+        if not paragraphs:
+            raise DocumentNotEditable("A cover letter needs some text.")
+        content["paragraphs"] = paragraphs
+    content["flagged"], content["guidance"] = False, ""
+    document.content = content
+    document.save(update_fields=["content", "updated_at"])
+    _rerender(document)
+    return document
+
+
+def reorder_sections(candidate, document_id, order: list[str]) -> GeneratedDocument:
+    document = _own_ready_document(candidate, document_id)
+    if document.kind != GeneratedDocument.Kind.CV:
+        raise InvalidOrder("Only a CV has sections to reorder.")
+    if sorted(order) != sorted(documents.SECTION_KEYS):
+        raise InvalidOrder("That isn't a valid section order.")
+    content = document.content
+    content["section_order"] = order
+    document.content = content
+    document.save(update_fields=["content", "updated_at"])
+    _rerender(document)
+    return document
+
+
+def reorder_bullets(candidate, document_id, role_index: int, order: list[str]) -> GeneratedDocument:
+    document = _own_ready_document(candidate, document_id)
+    content = document.content
+    roles = content.get("experience", [])
+    if not (0 <= role_index < len(roles)):
+        raise InvalidOrder("No such role.")
+    bullets = roles[role_index].get("bullets", [])
+    by_id = {b["id"]: b for b in bullets}
+    if sorted(order) != sorted(by_id):
+        raise InvalidOrder("That doesn't match this role's bullets.")
+    roles[role_index]["bullets"] = [by_id[bullet_id] for bullet_id in order]
+    document.content = content
+    document.save(update_fields=["content", "updated_at"])
+    _rerender(document)
+    return document
+
+
+def toggle_bullet(candidate, document_id, bullet_id: str) -> GeneratedDocument:
+    """Include or exclude one bullet. Nothing is deleted, and a page-count
+    warning (never a silent trim) tells the candidate if it no longer fits."""
+    document = _own_ready_document(candidate, document_id)
+    content = document.content
+    bullet = find_bullet(content, bullet_id)
+    if bullet is None:
+        raise BulletNotFound("Not found.")
+    bullet["included"] = not bullet.get("included", True)
+    document.content = content
+    document.save(update_fields=["content", "updated_at"])
+    _rerender(document)
+    return document
+
+
+def start_tighten(candidate, document_id, bullet_id: str, *, owner=None) -> GeneratedDocument:
+    """Write one bullet again, tighter. Free, capped per bullet
+    (``GeneratedDocument.MAX_TIGHTEN``); asking again while one runs is a no-op."""
+    document = _own_ready_document(candidate, document_id)
+    bullet = find_bullet(document.content, bullet_id)
+    if bullet is None:
+        raise BulletNotFound("Not found.")
+    if bullet.get("task_id"):
+        return document
+    if bullet.get("tightened_count", 0) >= GeneratedDocument.MAX_TIGHTEN:
+        raise DocumentNotEditable(
+            f"This bullet has been written {GeneratedDocument.MAX_TIGHTEN + 1} times. Edit it yourself instead."
+        )
+    enqueued = enqueue(
+        "answerpacks.tighten_bullet",
+        {"document_id": str(document.pk), "bullet_id": bullet_id},
+        singleflight_key=f"answerpacks.tighten:{document.pk}:{bullet_id}",
+        owner=owner,
+        subject=f"candidate:{candidate.pk}",
+    )
+    bullet["task_id"] = str(enqueued.id)
+    document.save(update_fields=["content", "updated_at"])
+    return document
+
+
+def store_tightened(document_id, bullet_id: str, result: dict | None) -> str:
+    """``result`` is ``{"value", "flagged"}`` (see handlers.tighten_bullet), or
+    ``None`` when nothing usable came back — the bullet is left as it was."""
+    document = GeneratedDocument.objects.get(pk=document_id)
+    content = document.content
+    bullet = find_bullet(content, bullet_id)
+    if bullet is None or not bullet.get("task_id"):
+        return "nothing to do"
+    bullet["task_id"] = None
+    if result is not None and result["value"].strip():
+        if not bullet.get("original"):
+            bullet["original"] = bullet["text"]
+        bullet["text"] = result["value"]
+        bullet["flagged"] = result["flagged"]
+        bullet["tightened_count"] = bullet.get("tightened_count", 0) + 1
+        outcome = "tightened"
+    else:
+        outcome = "unchanged"
+    document.content = content
+    document.save(update_fields=["content", "updated_at"])
+    _rerender(document)
+    return outcome
+
+
+def restore_bullet(candidate, document_id, bullet_id: str) -> GeneratedDocument:
+    """Back to what the bullet said before it was last tightened."""
+    document = _own_ready_document(candidate, document_id)
+    content = document.content
+    bullet = find_bullet(content, bullet_id)
+    if bullet is None:
+        raise BulletNotFound("Not found.")
+    if not bullet.get("original"):
+        raise DocumentNotEditable("Nothing to restore.")
+    bullet["text"], bullet["original"], bullet["flagged"] = bullet["original"], "", False
+    document.content = content
+    document.save(update_fields=["content", "updated_at"])
+    _rerender(document)
+    return document

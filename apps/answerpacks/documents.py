@@ -27,6 +27,7 @@ safe default everywhere (US-303: "photo optional, off by default").
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass, field
 
 from django.utils import timezone
@@ -75,13 +76,32 @@ class Format:
     personal_details_allowed: bool = False
     place_and_date: bool = False
     numeric_dates: bool = False
+    #: For the country rules panel (web.md §9): "Germany: photo optional (off)…".
+    rules: list[str] = field(default_factory=list)
+
+
+#: The CV's reorderable sections, left to right in the editor, top to bottom on the page.
+SECTION_KEYS: tuple[str, ...] = (
+    "summary",
+    "experience",
+    "education",
+    "skills",
+    "certifications",
+    "languages",
+)
 
 
 FORMATS = {
-    "GB": Format("gb", "CV", 2, "A4"),
-    "IE": Format("ie", "CV", 2, "A4"),
-    "US": Format("us", "Résumé", 1, "letter"),
-    "CA": Format("ca", "Résumé", 2, "letter"),
+    "GB": Format("gb", "CV", 2, "A4", rules=["No photo", "No date of birth or nationality"]),
+    "IE": Format("ie", "CV", 2, "A4", rules=["No photo", "No date of birth or nationality"]),
+    "US": Format(
+        "us",
+        "Résumé",
+        1,
+        "letter",
+        rules=["No photo", "No date of birth, nationality or marital status", "Usually one page"],
+    ),
+    "CA": Format("ca", "Résumé", 2, "letter", rules=["No photo", "No date of birth or nationality"]),
     "DE": Format(
         "de",
         "Lebenslauf",
@@ -92,9 +112,30 @@ FORMATS = {
         personal_details_allowed=True,
         place_and_date=True,
         numeric_dates=True,
+        rules=[
+            "Photo optional (off by default)",
+            "Date of birth optional",
+            "Nationality optional",
+            "Signature line optional",
+        ],
     ),
-    "NL": Format("nl", "CV", 2, "A4", personal_details_allowed=True),
-    "CH": Format("ch", "CV", 2, "A4", personal_details_allowed=True, numeric_dates=True),
+    "NL": Format(
+        "nl",
+        "CV",
+        2,
+        "A4",
+        personal_details_allowed=True,
+        rules=["Photo optional (off by default)", "Date of birth and nationality optional"],
+    ),
+    "CH": Format(
+        "ch",
+        "CV",
+        2,
+        "A4",
+        personal_details_allowed=True,
+        numeric_dates=True,
+        rules=["Photo optional (off by default)", "Date of birth and nationality optional"],
+    ),
 }
 
 
@@ -187,13 +228,20 @@ def cv_content(candidate, job, fmt: Format, *, include_personal_details: bool, s
             ]
             if p
         )
+        # Ordered by relevance to the job first; every duty is kept and shown
+        # (never dropped without saying so — the editor can exclude one, and
+        # a page-count fit only hides a bullet, it never deletes it).
+        bullets = [
+            {"id": uuid.uuid4().hex[:8], "text": duty, "included": True}
+            for duty in _order([d for d in data.get("duties", []) if d.strip()], keywords)
+        ]
         experience.append(
             {
                 "title": data["title"],
                 "employer": data["employer"],
                 "place": place,
                 "dates": _span(data, fmt),
-                "bullets": _order([d for d in data.get("duties", []) if d.strip()], keywords),
+                "bullets": bullets,
             }
         )
     education = [
@@ -266,6 +314,7 @@ def cv_content(candidate, job, fmt: Format, *, include_personal_details: bool, s
         "place_and_date": ", ".join(p for p in [header["town"], f"{today:%d.%m.%Y}"] if p)
         if fmt.place_and_date
         else "",
+        "section_order": list(SECTION_KEYS),
     }
 
 
@@ -303,15 +352,3 @@ def letter_content(candidate, job, fmt: Format, *, subject: str = "") -> dict | 
         "flagged": result.flagged,
         "guidance": result.guidance,
     }
-
-
-def shrink(content: dict, bullets: int) -> dict:
-    """The same CV with at most ``bullets`` duties per role (older roles lose
-    theirs first). Used to fit the format's page count."""
-    trimmed = dict(content)
-    roles = []
-    for index, role in enumerate(content.get("experience", [])):
-        cap = bullets if index < 2 else max(0, bullets - 2)
-        roles.append({**role, "bullets": role["bullets"][:cap]})
-    trimmed["experience"] = roles
-    return trimmed

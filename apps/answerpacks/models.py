@@ -204,6 +204,10 @@ class GeneratedDocument(BaseModel):
         READY = "ready", "Ready"
         FAILED = "failed", "Failed"
 
+    #: A CV bullet can be tightened this many times (each is a model call);
+    #: kept here so the API and the editor agree on the cap (web.md §9).
+    MAX_TIGHTEN = 3
+
     candidate = models.ForeignKey(
         "candidates.Candidate", on_delete=models.CASCADE, related_name="generated_documents"
     )

@@ -309,6 +309,11 @@ urlpatterns = [
         name="me-generated-documents",
     ),
     path(
+        "me/generated-documents/formats/",
+        answerpack_views.DocumentFormatsView.as_view(),
+        name="me-generated-document-formats",
+    ),
+    path(
         "me/generated-documents/<uuid:document_id>/",
         answerpack_views.GeneratedDocumentDetailView.as_view(),
         name="me-generated-document",
@@ -317,6 +322,38 @@ urlpatterns = [
         "me/generated-documents/<uuid:document_id>/download/",
         answerpack_views.GeneratedDocumentDownloadView.as_view(),
         name="me-generated-document-download",
+    ),
+    # The CV studio editor (web.md §9): sections, bullets, and the summary or
+    # the cover letter's body, each edited in place and re-rendered.
+    path(
+        "me/generated-documents/<uuid:document_id>/text/",
+        answerpack_views.DocumentTextView.as_view(),
+        name="me-generated-document-text",
+    ),
+    path(
+        "me/generated-documents/<uuid:document_id>/sections/",
+        answerpack_views.DocumentSectionsView.as_view(),
+        name="me-generated-document-sections",
+    ),
+    path(
+        "me/generated-documents/<uuid:document_id>/roles/<int:role_index>/bullets/",
+        answerpack_views.DocumentRoleBulletsView.as_view(),
+        name="me-generated-document-role-bullets",
+    ),
+    path(
+        "me/generated-documents/<uuid:document_id>/bullets/<str:bullet_id>/toggle/",
+        answerpack_views.DocumentBulletToggleView.as_view(),
+        name="me-generated-document-bullet-toggle",
+    ),
+    path(
+        "me/generated-documents/<uuid:document_id>/bullets/<str:bullet_id>/tighten/",
+        answerpack_views.DocumentBulletTightenView.as_view(),
+        name="me-generated-document-bullet-tighten",
+    ),
+    path(
+        "me/generated-documents/<uuid:document_id>/bullets/<str:bullet_id>/restore/",
+        answerpack_views.DocumentBulletRestoreView.as_view(),
+        name="me-generated-document-bullet-restore",
     ),
     # The offer and CoS checker (M2-9) and the public scam list (M2-10).
     path("checks/offers/", job_views.OfferCheckListView.as_view(), name="offer-checks"),

@@ -145,16 +145,19 @@ def test_a_us_resume_is_fitted_to_one_page(ai_client, candidate):
         )
     doc = generate(ai_client, kind="cv", country="US")
     assert (doc["format_title"], doc["pages"], doc["over_length"]) == ("Résumé", 1, False)
-    assert max(len(role["bullets"]) for role in doc["content"]["experience"]) < 10
+    # Fitting only hides a bullet (never deletes it): every one is still there to bring back.
+    assert max(len(role["bullets"]) for role in doc["content"]["experience"]) == 10
+    assert max(sum(b["included"] for b in role["bullets"]) for role in doc["content"]["experience"]) < 10
 
 
 def test_tailoring_only_reorders_the_candidates_own_words(ai_client, candidate, job):
     doc = generate(ai_client, kind="cv", job=str(job.pk))
     role = doc["content"]["experience"][0]
-    assert role["bullets"][0] == "Built SQL reporting for branch performance"
-    assert sorted(role["bullets"]) == sorted(
+    assert role["bullets"][0]["text"] == "Built SQL reporting for branch performance"
+    assert sorted(b["text"] for b in role["bullets"]) == sorted(
         ["Prepared monthly board packs", "Built SQL reporting for branch performance", "Trained new staff"]
     )
+    assert all(b["included"] and not b["flagged"] and not b["tightening"] for b in role["bullets"])
     assert doc["content"]["skills"][0] == "SQL"
 
 
@@ -258,3 +261,231 @@ def test_every_destination_has_a_format():
 
     assert set(DESTINATIONS) <= set(documents.FORMATS)
     assert documents.format_for("US").pages == 1 and documents.format_for("US").paper == "letter"
+
+
+# --- The CV studio editor (web.md §9, F10) ------------------------------------------------------
+
+
+def tightened(text: str) -> dict:
+    return {"answer": text, "claims": [{"sentence": text, "sources": ["original"]}]}
+
+
+def role_bullets(doc: dict, role: int = 0) -> list[dict]:
+    return doc["content"]["experience"][role]["bullets"]
+
+
+def find_bullet(doc: dict, text: str, *, role: int = 0) -> dict:
+    return next(b for b in role_bullets(doc, role) if b["text"] == text)
+
+
+def work_fact(candidate) -> str:
+    return str(candidate.facts.get(kind="work").pk)
+
+
+def test_the_formats_endpoint_lists_every_destination_with_its_rules(ai_client, candidate):
+    response = ai_client.get(f"{BASE}formats/")
+    assert response.status_code == 200
+    by_country = {row["country"]: row for row in response.data}
+    assert by_country["GB"] == {
+        "country": "GB",
+        "country_name": "United Kingdom",
+        "code": "gb",
+        "title": "CV",
+        "pages": 2,
+        "paper": "A4",
+        "rules": ["No photo", "No date of birth or nationality"],
+    }
+    assert "Photo optional (off by default)" in by_country["DE"]["rules"]
+    assert by_country["US"]["pages"] == 1 and by_country["US"]["paper"] == "letter"
+
+
+def test_toggling_a_bullet_keeps_it_and_can_be_reversed(ai_client, candidate):
+    doc = generate(ai_client, kind="cv")
+    bullet = find_bullet(doc, "Built SQL reporting for branch performance")
+    assert bullet["included"] is True
+    url = f"{BASE}{doc['id']}/bullets/{bullet['id']}/toggle/"
+    off = ai_client.post(url).data
+    turned_off = find_bullet(off, "Built SQL reporting for branch performance")
+    assert turned_off["included"] is False
+    assert len(role_bullets(off)) == 3  # nothing was deleted, only hidden (A5)
+    on = ai_client.post(url).data
+    assert find_bullet(on, "Built SQL reporting for branch performance")["included"] is True
+    assert ai_client.post(f"{BASE}{doc['id']}/bullets/nope/toggle/").status_code == 404
+
+
+def test_reordering_a_roles_bullets(ai_client, candidate):
+    doc = generate(ai_client, kind="cv")
+    bullets = role_bullets(doc)
+    order = [bullets[2]["id"], bullets[0]["id"], bullets[1]["id"]]
+    reordered = ai_client.patch(f"{BASE}{doc['id']}/roles/0/bullets/", {"order": order}, format="json").data
+    assert [b["id"] for b in role_bullets(reordered)] == order
+    assert role_bullets(reordered)[0]["text"] == "Trained new staff"
+
+    bad_set = ai_client.patch(
+        f"{BASE}{doc['id']}/roles/0/bullets/", {"order": [bullets[0]["id"]]}, format="json"
+    )
+    assert bad_set.status_code == 400 and bad_set.data["code"] == "invalid_order"
+    bad_role = ai_client.patch(f"{BASE}{doc['id']}/roles/9/bullets/", {"order": order}, format="json")
+    assert bad_role.status_code == 400 and bad_role.data["code"] == "invalid_order"
+
+
+def test_reordering_sections_and_only_a_cv_has_them(ai_client, candidate, job, fake_llm):
+    doc = generate(ai_client, kind="cv")
+    new_order = ["experience", "education", "summary", "skills", "certifications", "languages"]
+    reordered = ai_client.patch(f"{BASE}{doc['id']}/sections/", {"order": new_order}, format="json").data
+    assert reordered["content"]["section_order"] == new_order
+
+    not_all = ai_client.patch(
+        f"{BASE}{doc['id']}/sections/", {"order": new_order[:-1] + ["summary"]}, format="json"
+    )
+    assert not_all.status_code == 400 and not_all.data["code"] == "invalid_order"
+
+    fake_llm.script(
+        "answerpacks.cover_letter",
+        {
+            "answer": "I have analysed data since 2019.",
+            "claims": [{"sentence": "I have analysed data since 2019.", "sources": [work_fact(candidate)]}],
+        },
+    )
+    letter = generate(ai_client, kind="cover_letter", job=str(job.pk))
+    on_a_letter = ai_client.patch(f"{BASE}{letter['id']}/sections/", {"order": new_order}, format="json")
+    assert on_a_letter.status_code == 400 and on_a_letter.data["code"] == "invalid_order"
+
+
+def test_editing_the_summary_clears_the_flag(ai_client, candidate, fake_llm):
+    invented = tightened("Led 40 engineers at Google.")
+    invented["claims"][0]["sources"] = ["x"]
+    fake_llm.script("answerpacks.cv_profile", invented, invented)
+    doc = generate(ai_client, kind="cv")
+    assert doc["flagged"] is True
+
+    edited = ai_client.patch(
+        f"{BASE}{doc['id']}/text/", {"value": "My own summary, in my own words."}, format="json"
+    ).data
+    assert edited["flagged"] is False and edited["guidance"] == ""
+    assert edited["content"]["summary"] == "My own summary, in my own words."
+
+
+def test_editing_a_cover_letters_body(ai_client, candidate, job, fake_llm):
+    fact = work_fact(candidate)
+    fake_llm.script(
+        "answerpacks.cover_letter",
+        {
+            "answer": "First.\n\nSecond.",
+            "claims": [
+                {"sentence": "First.", "sources": [fact]},
+                {"sentence": "Second.", "sources": ["job"]},
+            ],
+        },
+    )
+    doc = generate(ai_client, kind="cover_letter", job=str(job.pk))
+    edited = ai_client.patch(
+        f"{BASE}{doc['id']}/text/",
+        {"value": "New first paragraph.\n\nNew second paragraph."},
+        format="json",
+    ).data
+    assert edited["content"]["paragraphs"] == ["New first paragraph.", "New second paragraph."]
+    assert edited["flagged"] is False
+
+    blank = ai_client.patch(f"{BASE}{doc['id']}/text/", {"value": "   "}, format="json")
+    assert blank.status_code == 400 and blank.data["code"] == "document_not_editable"
+
+
+def test_tightening_a_bullet_keeps_the_original_and_is_capped(ai_client, candidate, fake_llm):
+    doc = generate(ai_client, kind="cv")
+    original_text = "Built SQL reporting for branch performance"
+    bullet = find_bullet(doc, original_text)
+    url = f"{BASE}{doc['id']}/bullets/{bullet['id']}/tighten/"
+
+    fake_llm.script("answerpacks.tighten_bullet", tightened("Built branch-performance SQL reports."))
+    started = ai_client.post(url)
+    assert started.status_code == 202
+    assert ai_client.post(url).status_code == 202  # asking again while it runs is a no-op
+    settle()
+
+    after = ai_client.get(f"{BASE}{doc['id']}/").data
+    tightened_bullet = next(b for b in role_bullets(after) if b["id"] == bullet["id"])
+    assert tightened_bullet["text"] == "Built branch-performance SQL reports."
+    assert (tightened_bullet["has_original"], tightened_bullet["tightening"]) == (True, False)
+    assert tightened_bullet["tightenings_left"] == GeneratedDocument.MAX_TIGHTEN - 1
+
+    restored = ai_client.post(f"{BASE}{doc['id']}/bullets/{bullet['id']}/restore/").data
+    restored_bullet = next(b for b in role_bullets(restored) if b["id"] == bullet["id"])
+    assert restored_bullet["text"] == original_text and restored_bullet["has_original"] is False
+
+    for _ in range(GeneratedDocument.MAX_TIGHTEN - 1):
+        fake_llm.script("answerpacks.tighten_bullet", tightened("Tightened again."))
+        ai_client.post(url)
+        settle()
+    capped = ai_client.get(f"{BASE}{doc['id']}/").data
+    assert next(b for b in role_bullets(capped) if b["id"] == bullet["id"])["tightenings_left"] == 0
+    refused = ai_client.post(url)
+    assert refused.status_code == 400 and refused.data["code"] == "document_not_editable"
+
+
+def test_a_tighten_that_finds_nothing_leaves_the_bullet_unchanged(ai_client, candidate, fake_llm):
+    fake_llm.script("answerpacks.tighten_bullet", LlmPermanentError("bad request"))
+    doc = generate(ai_client, kind="cv")
+    original_text = "Trained new staff"
+    bullet = find_bullet(doc, original_text)
+    ai_client.post(f"{BASE}{doc['id']}/bullets/{bullet['id']}/tighten/")
+    settle()
+    after = ai_client.get(f"{BASE}{doc['id']}/").data
+    unchanged = next(b for b in role_bullets(after) if b["id"] == bullet["id"])
+    assert (unchanged["text"], unchanged["has_original"], unchanged["tightening"]) == (
+        original_text,
+        False,
+        False,
+    )
+
+
+def test_editor_actions_need_a_ready_document(ai_client, candidate):
+    response = ai_client.post(BASE, {"kind": "cv"}, format="json")
+    assert response.status_code == 202
+    still_queued = ai_client.patch(
+        f"{BASE}{response.data['id']}/text/", {"value": "Too soon."}, format="json"
+    )
+    assert still_queued.status_code == 400 and still_queued.data["code"] == "document_not_editable"
+
+
+def test_editor_actions_are_private_to_their_owner(ai_client, candidate, django_user_model):
+    doc = generate(ai_client, kind="cv")
+    bullet = role_bullets(doc)[0]
+    other = APIClient()
+    other.force_authenticate(
+        django_user_model.objects.create_user(email="o2@example.com", password="pass-word-1234")
+    )
+    assert other.patch(f"{BASE}{doc['id']}/text/", {"value": "hijack"}, format="json").status_code == 404
+    assert other.post(f"{BASE}{doc['id']}/bullets/{bullet['id']}/toggle/").status_code == 404
+    assert (
+        other.patch(
+            f"{BASE}{doc['id']}/sections/", {"order": list(documents.SECTION_KEYS)}, format="json"
+        ).status_code
+        == 404
+    )
+
+
+def test_download_filenames_follow_name_kind_and_target(ai_client, candidate, job, fake_llm):
+    cv = generate(ai_client, kind="cv")
+    without_job = ai_client.get(f"{BASE}{cv['id']}/download/?as=pdf")
+    assert 'filename="Chidinma-Okafor-CV-GB.pdf"' in without_job["Content-Disposition"]
+
+    fake_llm.script(
+        "answerpacks.cover_letter",
+        {
+            "answer": "I have analysed data since 2019.",
+            "claims": [{"sentence": "I have analysed data since 2019.", "sources": [work_fact(candidate)]}],
+        },
+    )
+    letter = generate(ai_client, kind="cover_letter", job=str(job.pk))
+    with_job = ai_client.get(f"{BASE}{letter['id']}/download/?as=docx")
+    employer = job.employer.name.replace(" ", "-")
+    assert f'filename="Chidinma-Okafor-Cover-letter-{employer}.docx"' in with_job["Content-Disposition"]
+
+
+def test_the_download_query_param_does_not_collide_with_drfs_own(ai_client, candidate):
+    """``?format=`` is DRF's own renderer override; ours must be a different name."""
+    cv = generate(ai_client, kind="cv")
+    assert ai_client.get(f"{BASE}{cv['id']}/download/").status_code == 200  # defaults to pdf
+    assert ai_client.get(f"{BASE}{cv['id']}/download/?as=docx").status_code == 200
+    assert ai_client.get(f"{BASE}{cv['id']}/download/?as=exe").status_code == 400

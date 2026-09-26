@@ -14,16 +14,20 @@ from rest_framework.views import APIView
 from apps.billing import services as billing
 from apps.candidates import services as candidate_services
 from apps.candidates import vault
+from apps.candidates.models import DESTINATIONS
 from apps.core.idempotency import idempotent
 from apps.jobs import services as job_services
 
-from . import extension, services
+from . import documents, extension, services
 from .models import Answer, AnswerPack, GeneratedDocument
 from .serializers import (
     AnswerEditSerializer,
     AnswerPackSerializer,
     AnswerPackSummarySerializer,
     AnswerSerializer,
+    BulletOrderSerializer,
+    DocumentFormatSerializer,
+    DocumentTextEditSerializer,
     ExtensionTokenSerializer,
     GeneratedDocumentRequestSerializer,
     GeneratedDocumentSerializer,
@@ -31,6 +35,7 @@ from .serializers import (
     MatchRequestSerializer,
     PackFromUrlSerializer,
     PairRequestSerializer,
+    SectionOrderSerializer,
 )
 
 
@@ -142,10 +147,8 @@ class RegenerateView(APIView):
 class GeneratedDocumentListView(APIView):
     @extend_schema(responses=GeneratedDocumentSerializer(many=True))
     def get(self, request):
-        documents = GeneratedDocument.objects.filter(candidate=_candidate(request)).select_related("job")[
-            :100
-        ]
-        return Response(GeneratedDocumentSerializer(documents, many=True).data)
+        docs = GeneratedDocument.objects.filter(candidate=_candidate(request)).select_related("job")[:100]
+        return Response(GeneratedDocumentSerializer(docs, many=True).data)
 
     @extend_schema(request=GeneratedDocumentRequestSerializer, responses={202: GeneratedDocumentSerializer})
     @idempotent()
@@ -192,18 +195,25 @@ class GeneratedDocumentDetailView(APIView):
 
 
 class GeneratedDocumentDownloadView(APIView):
-    """The PDF or DOCX, decrypted for its owner (files are encrypted in storage)."""
+    """The PDF or DOCX, decrypted for its owner (files are encrypted in storage).
+
+    The query parameter is ``as``, not ``format``: DRF reserves ``?format=``
+    to pick the *response's* renderer, and since neither "pdf" nor "docx" has
+    one, ``?format=pdf`` would 404 before this view ever ran."""
 
     @extend_schema(
-        parameters=[OpenApiParameter("format", str, enum=["pdf", "docx"])],
+        parameters=[OpenApiParameter("as", str, enum=["pdf", "docx"])],
         responses={(200, "application/octet-stream"): bytes},
     )
     def get(self, request, document_id):
         candidate = _candidate(request)
         document = get_object_or_404(
-            GeneratedDocument, pk=document_id, candidate=candidate, status=GeneratedDocument.Status.READY
+            GeneratedDocument.objects.select_related("job__employer"),
+            pk=document_id,
+            candidate=candidate,
+            status=GeneratedDocument.Status.READY,
         )
-        kind = request.query_params.get("format", "pdf")
+        kind = request.query_params.get("as", "pdf")
         if kind not in ("pdf", "docx"):
             return Response(
                 {"detail": "Ask for pdf or docx.", "code": "bad_format"}, status=status.HTTP_400_BAD_REQUEST
@@ -214,18 +224,146 @@ class GeneratedDocumentDownloadView(APIView):
             if kind == "pdf"
             else ("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
         )
-        name = (
-            "".join(c for c in candidate.user.get_full_name() if c.isalnum() or c in " -")
-            .strip()
-            .replace(" ", "-")
-        )
-        filename = (
-            f"{document.get_kind_display().replace(' ', '-')}-{name or 'Nasuru'}-{document.country}.{kind}"
-        )
+
+        def slug(text: str) -> str:
+            return "".join(c for c in text if c.isalnum() or c in " -").strip().replace(" ", "-")
+
+        # web.md §9: "Firstname-Lastname-CV-Zalando.pdf" — the employer when
+        # the document is for one job, else the country whose format it's in.
+        name = slug(candidate.user.get_full_name()) or "Nasuru"
+        target = slug(document.job.employer.name) if document.job is not None else document.country
+        filename = f"{name}-{document.get_kind_display().replace(' ', '-')}-{target}.{kind}"
         response = HttpResponse(content, content_type=content_type)
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
         response["Cache-Control"] = "private, no-store"
         return response
+
+
+class DocumentFormatsView(APIView):
+    """Every destination's CV or résumé format, for the country chips and the
+    rules panel ("Germany: photo optional (off)…")."""
+
+    @extend_schema(responses=DocumentFormatSerializer(many=True))
+    def get(self, request):
+        data = [
+            {
+                "country": country,
+                "country_name": name,
+                "code": (fmt := documents.format_for(country)).code,
+                "title": fmt.title,
+                "pages": fmt.pages,
+                "paper": fmt.paper,
+                "rules": fmt.rules,
+            }
+            for country, name in DESTINATIONS.items()
+        ]
+        return Response(DocumentFormatSerializer(data, many=True).data)
+
+
+def _document_error(exc: services.PackError) -> Response:
+    return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class DocumentTextView(APIView):
+    """The CV's profile summary, or a cover letter's body — edited in place."""
+
+    @extend_schema(request=DocumentTextEditSerializer, responses={200: GeneratedDocumentSerializer})
+    def patch(self, request, document_id):
+        body = DocumentTextEditSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            document = services.edit_document_text(
+                _candidate(request), document_id, body.validated_data["value"]
+            )
+        except GeneratedDocument.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        except services.PackError as exc:
+            return _document_error(exc)
+        return Response(GeneratedDocumentSerializer(document).data)
+
+
+class DocumentSectionsView(APIView):
+    """Drag-reorder the CV's sections (profile, experience, education…)."""
+
+    @extend_schema(request=SectionOrderSerializer, responses={200: GeneratedDocumentSerializer})
+    def patch(self, request, document_id):
+        body = SectionOrderSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            document = services.reorder_sections(
+                _candidate(request), document_id, body.validated_data["order"]
+            )
+        except GeneratedDocument.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        except services.PackError as exc:
+            return _document_error(exc)
+        return Response(GeneratedDocumentSerializer(document).data)
+
+
+class DocumentRoleBulletsView(APIView):
+    """Drag-reorder one role's bullets."""
+
+    @extend_schema(request=BulletOrderSerializer, responses={200: GeneratedDocumentSerializer})
+    def patch(self, request, document_id, role_index):
+        body = BulletOrderSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            document = services.reorder_bullets(
+                _candidate(request), document_id, role_index, body.validated_data["order"]
+            )
+        except GeneratedDocument.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        except services.PackError as exc:
+            return _document_error(exc)
+        return Response(GeneratedDocumentSerializer(document).data)
+
+
+class DocumentBulletToggleView(APIView):
+    """Include or exclude one bullet from the export."""
+
+    @extend_schema(request=None, responses={200: GeneratedDocumentSerializer})
+    def post(self, request, document_id, bullet_id):
+        try:
+            document = services.toggle_bullet(_candidate(request), document_id, bullet_id)
+        except GeneratedDocument.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        except services.BulletNotFound:
+            return Response({"detail": "Not found.", "code": "not_found"}, status=status.HTTP_404_NOT_FOUND)
+        except services.PackError as exc:
+            return _document_error(exc)
+        return Response(GeneratedDocumentSerializer(document).data)
+
+
+class DocumentBulletTightenView(APIView):
+    """AI "tighten this bullet" (web.md §9): a diff-able rewrite, capped per bullet."""
+
+    @extend_schema(request=None, responses={202: GeneratedDocumentSerializer})
+    def post(self, request, document_id, bullet_id):
+        try:
+            document = services.start_tighten(_candidate(request), document_id, bullet_id, owner=request.user)
+        except GeneratedDocument.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        except services.BulletNotFound:
+            return Response({"detail": "Not found.", "code": "not_found"}, status=status.HTTP_404_NOT_FOUND)
+        except services.PackError as exc:
+            return _document_error(exc)
+        return Response(GeneratedDocumentSerializer(document).data, status=status.HTTP_202_ACCEPTED)
+
+
+class DocumentBulletRestoreView(APIView):
+    """Back to what a tightened bullet said before."""
+
+    @extend_schema(request=None, responses={200: GeneratedDocumentSerializer})
+    def post(self, request, document_id, bullet_id):
+        try:
+            document = services.restore_bullet(_candidate(request), document_id, bullet_id)
+        except GeneratedDocument.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        except services.BulletNotFound:
+            return Response({"detail": "Not found.", "code": "not_found"}, status=status.HTTP_404_NOT_FOUND)
+        except services.PackError as exc:
+            return _document_error(exc)
+        return Response(GeneratedDocumentSerializer(document).data)
 
 
 # ---------------------------------------------------------------------------

@@ -103,7 +103,7 @@ def structural_problems(written: Written, allowed: set[str], limit: int) -> list
     return problems
 
 
-def _judge(written: Written, facts: list[dict], job) -> list[str]:
+def _judge(written: Written, facts: list[dict], job, *, purpose: str = JUDGE_PURPOSE) -> list[str]:
     if not getattr(settings, "AI_GROUNDING_JUDGE", True):
         return []
     claims = "\n".join(
@@ -112,7 +112,7 @@ def _judge(written: Written, facts: list[dict], job) -> list[str]:
     verdict = llm.structured(
         Verdict,
         tier="judge",
-        purpose=JUDGE_PURPOSE,
+        purpose=purpose,
         system=JUDGE_SYSTEM,
         max_tokens=1500,
         prompt=f"<facts>\n{_facts_block(facts)}\n</facts>\n<job>\n{_job_block(job)}\n</job>\n<claims>\n{claims}\n</claims>",
@@ -163,6 +163,7 @@ def grounded(
     *,
     help_text: str = "",
     purpose: str = WRITE_PURPOSE,
+    judge_purpose: str = JUDGE_PURPOSE,
     subject: str = "",
 ) -> Grounded | None:
     """Write ``task`` from the facts (and the job, if any), checked and
@@ -192,7 +193,7 @@ def grounded(
         )
         problems = structural_problems(written, allowed, limit)
         if not problems:
-            problems = _judge(written, facts, job)
+            problems = _judge(written, facts, job, purpose=judge_purpose)
         if not problems:
             break
     if written is None or not written.answer.strip():

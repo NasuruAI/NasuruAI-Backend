@@ -29,6 +29,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from .documents import SECTION_KEYS
+
 INK = colors.HexColor("#111827")
 MUTED = colors.HexColor("#4B5563")
 RULE = colors.HexColor("#D1D5DB")
@@ -70,11 +72,21 @@ def _two_column(left: list, right: list, widths) -> Table:
     return table
 
 
+def _visible(bullets: list) -> list[str]:
+    """Only the bullets the candidate has kept on. Old content (plain
+    strings, before bullets carried an id) shows every one, unchanged."""
+    return [
+        b["text"] if isinstance(b, dict) else b
+        for b in bullets
+        if not isinstance(b, dict) or b.get("included", True)
+    ]
+
+
 def _entries(story: list, items: list[dict], tabular: bool, width: float, *, kind: str) -> None:
     for item in items:
         if kind == "experience":
             head = f"{item['title']}, {item['employer']}"
-            sub, bullets = item.get("place", ""), item.get("bullets", [])
+            sub, bullets = item.get("place", ""), _visible(item.get("bullets", []))
         else:
             head = item["qualification"]
             sub, bullets = ", ".join(p for p in [item["institution"], item.get("detail", "")] if p), []
@@ -87,6 +99,29 @@ def _entries(story: list, items: list[dict], tabular: bool, width: float, *, kin
                 [_p(head, _STRONG)], [_p(item["dates"], _RIGHT)], [width - 45 * mm, 45 * mm]
             )
             story.append(KeepTogether([head_row, *body[1:], Spacer(1, 3)]))
+
+
+def _cv_section_pdf(
+    key: str, content: dict, story: list, headings: dict, tabular: bool, width: float
+) -> None:
+    if key == "summary" and content.get("summary"):
+        _section(story, headings["profile"])
+        story.append(_p(content["summary"], _BODY))
+    elif key == "experience" and content.get("experience"):
+        _section(story, headings["experience"])
+        _entries(story, content["experience"], tabular, width, kind="experience")
+    elif key == "education" and content.get("education"):
+        _section(story, headings["education"])
+        _entries(story, content["education"], tabular, width, kind="education")
+    elif key == "skills" and content.get("skills"):
+        _section(story, headings["skills"])
+        story.append(_p(", ".join(content["skills"]), _BODY))
+    elif key == "certifications" and content.get("certifications"):
+        _section(story, headings["certifications"])
+        story += [Paragraph(escape(item), _BULLET, bulletText="•") for item in content["certifications"]]
+    elif key == "languages" and content.get("languages"):
+        _section(story, headings["languages"])
+        story.append(_p(", ".join(content["languages"]), _BODY))
 
 
 def cv_pdf(content: dict, paper: str) -> tuple[bytes, int]:
@@ -105,6 +140,7 @@ def cv_pdf(content: dict, paper: str) -> tuple[bytes, int]:
     )
     width = size[0] - 2 * margin
     headings = content["headings"]
+    tabular = content.get("tabular", False)
     story: list = []
     if content.get("format") == "de":
         story.append(_p(content["title"], _TITLE))
@@ -117,24 +153,9 @@ def cv_pdf(content: dict, paper: str) -> tuple[bytes, int]:
         _section(story, headings["personal"])
         for label, value in content["personal"]:
             story.append(_two_column([_p(label, _SMALL)], [_p(value, _BODY)], [38 * mm, width - 38 * mm]))
-    if content.get("summary"):
-        _section(story, headings["profile"])
-        story.append(_p(content["summary"], _BODY))
-    if content.get("experience"):
-        _section(story, headings["experience"])
-        _entries(story, content["experience"], content.get("tabular", False), width, kind="experience")
-    if content.get("education"):
-        _section(story, headings["education"])
-        _entries(story, content["education"], content.get("tabular", False), width, kind="education")
-    if content.get("skills"):
-        _section(story, headings["skills"])
-        story.append(_p(", ".join(content["skills"]), _BODY))
-    if content.get("certifications"):
-        _section(story, headings["certifications"])
-        story += [Paragraph(escape(item), _BULLET, bulletText="•") for item in content["certifications"]]
-    if content.get("languages"):
-        _section(story, headings["languages"])
-        story.append(_p(", ".join(content["languages"]), _BODY))
+    # The candidate's own order (web.md §9: "sections on the left, reorder by drag").
+    for key in content.get("section_order") or SECTION_KEYS:
+        _cv_section_pdf(key, content, story, headings, tabular, width)
     if content.get("place_and_date"):
         # Place, date and name stay together: a name alone on a new page looks broken.
         story.append(
@@ -227,7 +248,7 @@ def _docx_entries(document, items: list[dict], tabular: bool, *, kind: str) -> N
             head, sub, bullets = (
                 f"{item['title']}, {item['employer']}",
                 item.get("place", ""),
-                item.get("bullets", []),
+                _visible(item.get("bullets", [])),
             )
         else:
             head = item["qualification"]
@@ -254,9 +275,32 @@ def _docx_entries(document, items: list[dict], tabular: bool, *, kind: str) -> N
                 document.add_paragraph(bullet, style="List Bullet")
 
 
+def _cv_section_docx(key: str, content: dict, document, headings: dict, tabular: bool) -> None:
+    if key == "summary" and content.get("summary"):
+        _docx_heading(document, headings["profile"])
+        document.add_paragraph(content["summary"])
+    elif key == "experience" and content.get("experience"):
+        _docx_heading(document, headings["experience"])
+        _docx_entries(document, content["experience"], tabular, kind="experience")
+    elif key == "education" and content.get("education"):
+        _docx_heading(document, headings["education"])
+        _docx_entries(document, content["education"], tabular, kind="education")
+    elif key == "skills" and content.get("skills"):
+        _docx_heading(document, headings["skills"])
+        document.add_paragraph(", ".join(content["skills"]))
+    elif key == "certifications" and content.get("certifications"):
+        _docx_heading(document, headings["certifications"])
+        for item in content["certifications"]:
+            document.add_paragraph(item, style="List Bullet")
+    elif key == "languages" and content.get("languages"):
+        _docx_heading(document, headings["languages"])
+        document.add_paragraph(", ".join(content["languages"]))
+
+
 def cv_docx(content: dict, paper: str) -> bytes:
     document = _docx_base(paper)
     headings = content["headings"]
+    tabular = content.get("tabular", False)
     if content.get("format") == "de":
         _run(document.add_paragraph(), content["title"], bold=True, size=13, muted=True)
     _run(document.add_paragraph(), content["name"], bold=True, size=18)
@@ -267,25 +311,8 @@ def cv_docx(content: dict, paper: str) -> bytes:
             paragraph = document.add_paragraph()
             _run(paragraph, f"{label}: ", muted=True)
             _run(paragraph, value)
-    if content.get("summary"):
-        _docx_heading(document, headings["profile"])
-        document.add_paragraph(content["summary"])
-    if content.get("experience"):
-        _docx_heading(document, headings["experience"])
-        _docx_entries(document, content["experience"], content.get("tabular", False), kind="experience")
-    if content.get("education"):
-        _docx_heading(document, headings["education"])
-        _docx_entries(document, content["education"], content.get("tabular", False), kind="education")
-    if content.get("skills"):
-        _docx_heading(document, headings["skills"])
-        document.add_paragraph(", ".join(content["skills"]))
-    if content.get("certifications"):
-        _docx_heading(document, headings["certifications"])
-        for item in content["certifications"]:
-            document.add_paragraph(item, style="List Bullet")
-    if content.get("languages"):
-        _docx_heading(document, headings["languages"])
-        document.add_paragraph(", ".join(content["languages"]))
+    for key in content.get("section_order") or SECTION_KEYS:
+        _cv_section_docx(key, content, document, headings, tabular)
     if content.get("place_and_date"):
         document.add_paragraph()
         document.add_paragraph(content["place_and_date"])
