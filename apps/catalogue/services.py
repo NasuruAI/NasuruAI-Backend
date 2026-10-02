@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db.models import Prefetch, Q
@@ -356,6 +357,56 @@ def eligible_scholarships(
     return found
 
 
+def scholarship_eligibility(
+    scholarship: Scholarship, applicant: Applicant, *, country: str | None = None, level: str | None = None
+) -> dict:
+    """Same pass/fail/unknown aggregation as :func:`admissibility`, for one
+    scholarship viewed on its own (its list entry only filters, it doesn't
+    explain — this is what the detail page shows)."""
+    checks = []
+
+    if not scholarship.nationalities:
+        checks.append({"kind": "nationality", "outcome": "pass", "detail": "Open to any nationality."})
+    elif not applicant.nationalities:
+        checks.append(
+            {
+                "kind": "nationality",
+                "outcome": "unknown",
+                "detail": "Add your nationality to your profile to check this.",
+            }
+        )
+    elif applicant.nationalities & set(scholarship.nationalities) and not (
+        applicant.nationalities <= set(scholarship.excluded_nationalities)
+    ):
+        checks.append({"kind": "nationality", "outcome": "pass", "detail": "Your nationality is eligible."})
+    else:
+        checks.append({"kind": "nationality", "outcome": "fail", "detail": "Not open to your nationality."})
+
+    if country:
+        outcome = "pass" if country in scholarship.countries else "fail"
+        detail = f"Covers {country}." if outcome == "pass" else f"Doesn't cover {country}."
+        checks.append({"kind": "country", "outcome": outcome, "detail": detail})
+
+    if level:
+        outcome = "pass" if not scholarship.levels or level in scholarship.levels else "fail"
+        detail = "Open to your study level." if outcome == "pass" else "Not open to your study level."
+        checks.append({"kind": "level", "outcome": outcome, "detail": detail})
+
+    today = timezone.localdate()
+    if scholarship.deadline is None:
+        checks.append({"kind": "deadline", "outcome": "pass", "detail": "No fixed deadline."})
+    elif scholarship.deadline >= today:
+        checks.append(
+            {"kind": "deadline", "outcome": "pass", "detail": f"Apply by {scholarship.deadline.isoformat()}."}
+        )
+    else:
+        checks.append({"kind": "deadline", "outcome": "fail", "detail": "The deadline has passed."})
+
+    statuses = [c["outcome"] for c in checks]
+    status = "not_eligible" if "fail" in statuses else "maybe" if "unknown" in statuses else "eligible"
+    return {"status": status, "checks": checks}
+
+
 # ---------------------------------------------------------------------------
 # Search
 # ---------------------------------------------------------------------------
@@ -424,7 +475,13 @@ def search(
     country: str,
     level: str | None = None,
     query: str = "",
+    subject: str = "",
+    city: str = "",
     language: str | None = None,
+    post_study_work: bool | None = None,
+    has_scholarships: bool = False,
+    tuition_max: Decimal | None = None,
+    intake_within: int | None = None,
     include_not_admissible: bool = False,
     sort: str = "cost_after_scholarships",
 ) -> dict:
@@ -435,14 +492,30 @@ def search(
         programmes = programmes.filter(language=language)
     if query:
         programmes = programmes.filter(Q(name__icontains=query) | Q(subject__icontains=query))
+    if subject:
+        programmes = programmes.filter(subject__icontains=subject)
+    if city:
+        programmes = programmes.filter(institution__city__icontains=city)
+    if post_study_work is not None:
+        programmes = programmes.filter(post_study_work=post_study_work)
     applicant = applicant_for(candidate)
     costs = route_costs_for(country)
+    within = timezone.localdate() + timedelta(days=intake_within) if intake_within else None
     results, not_admissible = [], 0
     for programme in programmes.order_by("name")[:MAX_SCORED]:
         evaluated = evaluate(programme, applicant, costs)
         if evaluated["admissibility"]["status"] == "not_admissible":
             not_admissible += 1
             if not include_not_admissible:
+                continue
+        if has_scholarships and not evaluated["scholarships"]:
+            continue
+        if tuition_max is not None and Decimal(evaluated["cost"]["spend_ngn"]) > tuition_max:
+            continue
+        if within is not None:
+            intake = evaluated["next_intake"]
+            due = intake and (intake["deadline"] or intake["starts_on"])
+            if not due or date.fromisoformat(due) > within:
                 continue
         results.append((programme, evaluated))
 

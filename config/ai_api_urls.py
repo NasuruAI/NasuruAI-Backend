@@ -263,6 +263,8 @@ urlpatterns = [
         tracking_views.SuggestionView.as_view(),
         name="me-application-suggestion",
     ),
+    path("me/deadlines/", tracking_views.MyDeadlinesView.as_view(), name="me-deadlines"),
+    path("me/deadlines/ics/", tracking_views.MyDeadlinesIcsView.as_view(), name="me-deadlines-ics"),
     # Notification settings and push devices (B15).
     path(
         "me/notifications/preferences/",
@@ -279,6 +281,11 @@ urlpatterns = [
         name="study-programme",
     ),
     path("study/scholarships/", catalogue_views.ScholarshipSearchView.as_view(), name="study-scholarships"),
+    path(
+        "study/scholarships/<uuid:scholarship_id>/",
+        catalogue_views.ScholarshipDetailView.as_view(),
+        name="study-scholarship",
+    ),
     path("me/grade/", catalogue_views.GradeView.as_view(), name="me-grade"),
     # The browser extension (M3-9): pairing from a signed-in session, then
     # endpoints that accept only the extension's scoped token.

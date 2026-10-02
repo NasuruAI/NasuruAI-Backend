@@ -1,7 +1,8 @@
 """The application board (US-503): cards by state, moves with version checks."""
 
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -11,7 +12,7 @@ from apps.catalogue.models import Intake, Programme
 from apps.core.idempotency import idempotent
 from apps.jobs.models import Job
 
-from . import inbox, services
+from . import ics, inbox, services
 from .models import Application, InboxConnection, State, Suggestion
 from .serializers import (
     CardDetailSerializer,
@@ -22,6 +23,7 @@ from .serializers import (
     InboxConnectionSerializer,
     InboxSyncResultSerializer,
     MoveSerializer,
+    MyDeadlinesSerializer,
     NotesSerializer,
 )
 
@@ -217,3 +219,32 @@ class InboxSyncView(APIView):
         candidate = candidate_services.get_or_create_candidate(request.user)
         connection = get_object_or_404(InboxConnection, candidate=candidate)
         return Response({"suggestions": inbox.sync(connection)})
+
+
+class MyDeadlinesView(APIView):
+    """Every deadline on the candidate's own board (web.md §10.4), soonest
+    first. `?type=` narrows it (only "application" exists today)."""
+
+    @extend_schema(
+        operation_id="ai_deadlines_list",
+        parameters=[OpenApiParameter("type", str, description='Only "application" exists today.')],
+        responses={200: MyDeadlinesSerializer},
+    )
+    def get(self, request):
+        candidate = _candidate(request)
+        deadlines = services.deadlines_for(candidate)
+        wanted = request.query_params.get("type")
+        if wanted:
+            deadlines = [d for d in deadlines if d["type"] == wanted]
+        return Response({"results": deadlines})
+
+
+class MyDeadlinesIcsView(APIView):
+    """The same deadlines as a calendar feed ("Add to calendar", web.md §10.4)."""
+
+    @extend_schema(responses={(200, "text/calendar"): str})
+    def get(self, request):
+        candidate = _candidate(request)
+        response = HttpResponse(ics.build(services.deadlines_for(candidate)), content_type="text/calendar")
+        response["Content-Disposition"] = 'attachment; filename="nasuru-deadlines.ics"'
+        return response

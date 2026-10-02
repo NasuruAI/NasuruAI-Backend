@@ -1,5 +1,7 @@
 """Study search for candidates (US-401, US-403) and catalogue editing for researchers."""
 
+from decimal import Decimal
+
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status, viewsets
@@ -23,6 +25,9 @@ from .serializers import (
     HandoffDisclosureSerializer,
     HandoffRequestSerializer,
     HandoffSerializer,
+    ProgrammeDetailSerializer,
+    ProgrammeSearchResponseSerializer,
+    ScholarshipDetailSerializer,
     StaffHandoffSerializer,
     programme_result,
 )
@@ -49,12 +54,22 @@ class ProgrammeSearchView(APIView):
             OpenApiParameter("country", str, description="Defaults to the active destination."),
             OpenApiParameter("level", str, enum=list(Programme.Level.values)),
             OpenApiParameter("q", str, description="Words in the programme name or subject."),
+            OpenApiParameter("subject", str, description="Words in the programme's subject only."),
+            OpenApiParameter("city", str, description="Words in the institution's city."),
             OpenApiParameter("language", str, description="Language of instruction, e.g. en, de."),
+            OpenApiParameter("post_study_work", bool),
+            OpenApiParameter(
+                "has_scholarships", bool, description="Only programmes you'd qualify for one on."
+            ),
+            OpenApiParameter("tuition_max", int, description="Total cost ceiling, in naira."),
+            OpenApiParameter(
+                "intake_within", int, description="Next intake's deadline within this many days."
+            ),
             OpenApiParameter("include_not_admissible", bool),
             OpenApiParameter("sort", str, enum=["cost_after_scholarships", "cost", "deadline", "name"]),
             OpenApiParameter("page", int),
         ],
-        responses={200: dict},
+        responses={200: ProgrammeSearchResponseSerializer},
     )
     def get(self, request):
         candidate = _candidate(request)
@@ -66,12 +81,21 @@ class ProgrammeSearchView(APIView):
             )
         params = request.query_params
         include = params.get("include_not_admissible") in ("1", "true")
+        tuition_max = params.get("tuition_max")
+        intake_within = params.get("intake_within")
+        post_study_work = params.get("post_study_work")
         found = services.search(
             candidate,
             country=country,
             level=params.get("level") or None,
             query=(params.get("q") or "").strip(),
+            subject=(params.get("subject") or "").strip(),
+            city=(params.get("city") or "").strip(),
             language=params.get("language") or None,
+            post_study_work=(post_study_work in ("1", "true")) if post_study_work is not None else None,
+            has_scholarships=params.get("has_scholarships") in ("1", "true"),
+            tuition_max=Decimal(tuition_max) if tuition_max else None,
+            intake_within=int(intake_within) if intake_within else None,
             include_not_admissible=include,
             sort=params.get("sort") or "cost_after_scholarships",
         )
@@ -95,7 +119,7 @@ class ProgrammeSearchView(APIView):
 
 
 class ProgrammeDetailView(APIView):
-    @extend_schema(responses={200: dict})
+    @extend_schema(responses={200: ProgrammeDetailSerializer})
     def get(self, request, programme_id):
         programme = get_object_or_404(services.programme_queryset(), pk=programme_id)
         applicant = services.applicant_for(_candidate(request))
@@ -124,6 +148,33 @@ class ScholarshipSearchView(APIView):
         )
         found = [s for s in found if s.institution_id is None]  # university awards show on their programmes
         return Response(CataloguePublicScholarshipSerializer(found, many=True).data)
+
+
+class ScholarshipDetailView(APIView):
+    """One scholarship, with this candidate's eligibility for it explained
+    (the list view only filters; this is what "why don't I qualify" answers)."""
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("country", str, description="Defaults to the active destination."),
+            OpenApiParameter("level", str, enum=list(Programme.Level.values)),
+        ],
+        responses={200: ScholarshipDetailSerializer},
+    )
+    def get(self, request, scholarship_id):
+        scholarship = get_object_or_404(
+            Scholarship.objects.select_related("source"), pk=scholarship_id, is_active=True
+        )
+        candidate = _candidate(request)
+        country = _country(request, candidate)
+        applicant = services.applicant_for(candidate)
+        eligibility = services.scholarship_eligibility(
+            scholarship, applicant, country=country, level=request.query_params.get("level") or None
+        )
+        data = CataloguePublicScholarshipSerializer(scholarship).data
+        data["status"] = eligibility["status"]
+        data["checks"] = eligibility["checks"]
+        return Response(data)
 
 
 class GradeView(APIView):

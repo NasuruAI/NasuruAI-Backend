@@ -128,3 +128,23 @@ class InboxCallbackSerializer(serializers.Serializer):
 
 class InboxSyncResultSerializer(serializers.Serializer):
     suggestions = serializers.IntegerField()
+
+
+class DeadlineSerializer(serializers.Serializer):
+    """One of the candidate's own tracked deadlines (web.md §10.4), from a
+    board card's intake. Types beyond "application" (scholarship, deposit,
+    visa) aren't modelled yet — see the web build checklist."""
+
+    id = serializers.UUIDField(help_text="The board card this deadline belongs to.")
+    type = serializers.CharField(default="application")
+    kind = serializers.ChoiceField(choices=Application.Kind.choices)
+    title = serializers.CharField()
+    organisation = serializers.CharField()
+    country = serializers.CharField()
+    state = serializers.ChoiceField(choices=State.choices)
+    date = serializers.DateField()
+    note = serializers.CharField(allow_blank=True)
+
+
+class MyDeadlinesSerializer(serializers.Serializer):
+    results = DeadlineSerializer(many=True)

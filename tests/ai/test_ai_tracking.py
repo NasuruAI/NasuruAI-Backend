@@ -22,6 +22,7 @@ from apps.tracking.models import Application, Suggestion
 
 pytestmark = pytest.mark.django_db
 BASE = "/api/ai/v1/me/applications/"
+DEADLINES = "/api/ai/v1/me/deadlines/"
 
 
 @pytest.fixture
@@ -235,3 +236,39 @@ def test_archiving_silences_the_card(candidate, intake):
     app, _ = services.create_card(candidate, programme=intake.programme, intake=intake)
     services.archive(candidate, app.pk)
     assert keys(f"deadline:{app.pk}:") == []
+
+
+# --- My deadlines (web.md §10.4) --------------------------------------------------------------
+
+
+def test_my_deadlines_lists_soonest_first_and_skips_undated_or_archived(ai_client, candidate, intake, job):
+    with_deadline, _ = services.create_card(candidate, programme=intake.programme, intake=intake)
+    undated, _ = services.create_card(candidate, job=job)  # no intake: never a deadline
+    intake2 = Intake.objects.create(
+        programme=intake.programme,
+        starts_on=intake.starts_on + timedelta(days=100),
+        deadline=intake.deadline - timedelta(days=10),
+    )
+    archived, _ = services.create_card(candidate, programme=intake.programme, intake=intake2)
+    services.archive(candidate, archived.pk)
+
+    rows = ai_client.get(DEADLINES).data["results"]
+    assert [str(r["id"]) for r in rows] == [str(with_deadline.pk)]
+    assert rows[0]["type"] == "application"
+    assert rows[0]["date"] == intake.deadline
+    assert rows[0]["title"] == with_deadline.title
+
+    filtered = ai_client.get(DEADLINES, {"type": "scholarship"}).data["results"]
+    assert filtered == []
+    assert undated.title  # sanity: the fixture card exists, just has no deadline to show
+
+
+def test_my_deadlines_ics_is_a_valid_calendar_feed(ai_client, candidate, intake):
+    app, _ = services.create_card(candidate, programme=intake.programme, intake=intake)
+    response = ai_client.get(f"{DEADLINES}ics/")
+    assert response.status_code == 200
+    assert response["Content-Type"] == "text/calendar"
+    body = response.content.decode("utf-8")
+    assert body.startswith("BEGIN:VCALENDAR\r\n") and body.rstrip("\r\n").endswith("END:VCALENDAR")
+    assert f"UID:deadline-{app.pk}@nasuru.ai" in body
+    assert f"DTSTART;VALUE=DATE:{intake.deadline:%Y%m%d}" in body

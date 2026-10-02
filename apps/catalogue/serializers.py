@@ -171,6 +171,165 @@ class CataloguePublicScholarshipSerializer(CatalogueScholarshipSerializer):
         )
 
 
+class ScholarshipEligibilityCheckSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=["nationality", "country", "level", "deadline"])
+    outcome = serializers.ChoiceField(choices=["pass", "fail", "unknown"])
+    detail = serializers.CharField()
+
+
+class ScholarshipDetailSerializer(CataloguePublicScholarshipSerializer):
+    """A scholarship's own fields plus this candidate's eligibility for it —
+    schema-only, see :func:`scholarship_eligibility` / ``ScholarshipDetailView``."""
+
+    status = serializers.ChoiceField(choices=["eligible", "maybe", "not_eligible"])
+    checks = ScholarshipEligibilityCheckSerializer(many=True)
+
+    class Meta(CataloguePublicScholarshipSerializer.Meta):
+        fields: tuple[str, ...] = (*CataloguePublicScholarshipSerializer.Meta.fields, "status", "checks")
+
+
+# ---------------------------------------------------------------------------
+# Search and detail: declared for the schema only (drf-spectacular's
+# `responses=`) — `programme_result()` below still builds the actual dict, so
+# these must be kept in step with it. Same pattern as InboxResponseSerializer.
+# ---------------------------------------------------------------------------
+
+
+class InstitutionRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    city = serializers.CharField(allow_blank=True)
+    country = serializers.CharField()
+
+
+class ProgrammeSourceSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    url = serializers.CharField(allow_blank=True)
+    verified_at = serializers.DateTimeField()
+    stale = serializers.BooleanField()
+
+
+class ProgrammeFlagsSerializer(serializers.Serializer):
+    post_study_work = serializers.BooleanField(allow_null=True)
+    pgwp_eligible = serializers.BooleanField(allow_null=True, help_text="Canada only; null elsewhere.")
+    licensed_student_sponsor = serializers.BooleanField(allow_null=True, help_text="UK only; null elsewhere.")
+    designated_learning_institution = serializers.BooleanField(
+        allow_null=True, help_text="Canada only; null elsewhere."
+    )
+    shortage_subject = serializers.BooleanField()
+
+
+class NextIntakeSerializer(serializers.Serializer):
+    starts_on = serializers.DateField()
+    deadline = serializers.DateField(allow_null=True)
+    note = serializers.CharField(allow_blank=True)
+
+
+class ProgrammeScholarshipRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    automatic = serializers.BooleanField()
+
+
+class FxConversionSerializer(serializers.Serializer):
+    """A cost line's conversion to naira (``apps.sources.fx.Converted.as_dict``)."""
+
+    amount = serializers.CharField()
+    currency = serializers.CharField()
+    converted = serializers.CharField()
+    quote = serializers.CharField()
+    rate = serializers.CharField()
+    kind = serializers.CharField(allow_null=True)
+    as_of = serializers.DateField()
+    source_name = serializers.CharField(allow_null=True)
+    source_url = serializers.CharField(allow_null=True)
+    is_stale = serializers.BooleanField()
+
+
+class CostLineSerializer(serializers.Serializer):
+    label = serializers.CharField()  # type: ignore[assignment]  # an API field named 'label'
+    amount = serializers.CharField()
+    currency = serializers.CharField()
+    per = serializers.CharField(allow_blank=True)
+    total = serializers.CharField()
+    ngn = serializers.CharField(allow_null=True, help_text="Null when there's no exchange rate for it.")
+    rate = FxConversionSerializer(allow_null=True)
+    source_name = serializers.CharField(allow_null=True)
+    source_url = serializers.CharField(allow_null=True)
+    verified_at = serializers.CharField(allow_null=True)
+    stale = serializers.BooleanField()
+
+
+class ProgrammeCostSerializer(serializers.Serializer):
+    """web.md §10.2's CostBreakdown: proof of funds kept apart from the total."""
+
+    lines = CostLineSerializer(many=True)
+    proof_of_funds = CostLineSerializer(many=True)
+    spend_ngn = serializers.CharField()
+    after_scholarships_ngn = serializers.CharField(help_text="After the best automatic award only.")
+    automatic_scholarship_ngn = serializers.CharField()
+    competitive_scholarships = serializers.ListField(
+        child=serializers.DictField(), help_text="{id, name, could_save_ngn} for each one you could win."
+    )
+    proof_of_funds_ngn = serializers.CharField()
+    complete = serializers.BooleanField()
+    missing = serializers.ListField(child=serializers.CharField())
+
+
+class AdmissibilityCheckSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=Requirement.Kind.choices)
+    requirement = serializers.CharField()
+    outcome = serializers.ChoiceField(choices=["pass", "fail", "unknown"])
+    detail = serializers.CharField()
+
+
+class ProgrammeResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    level = serializers.ChoiceField(choices=Programme.Level.choices)
+    subject = serializers.CharField(allow_blank=True)
+    language = serializers.CharField()
+    duration_months = serializers.IntegerField()
+    url = serializers.CharField(allow_blank=True)
+    institution = InstitutionRefSerializer()
+    admissibility = serializers.ChoiceField(choices=["admissible", "maybe", "not_admissible"])
+    cost = ProgrammeCostSerializer()
+    flags = ProgrammeFlagsSerializer()
+    next_intake = NextIntakeSerializer(allow_null=True)
+    scholarships = ProgrammeScholarshipRefSerializer(many=True)
+    source = ProgrammeSourceSerializer()  # type: ignore[assignment]  # an API field named 'source'
+
+
+class ProgrammeDetailSerializer(ProgrammeResultSerializer):
+    admissibility_checks = AdmissibilityCheckSerializer(many=True)
+    intakes = CatalogueIntakeSerializer(many=True)
+
+
+class YourGradeSerializer(serializers.Serializer):
+    as_written = serializers.CharField(allow_blank=True)
+    uk_class = serializers.CharField(allow_null=True)
+    uk_class_label = serializers.CharField(allow_null=True)
+    german_grade = serializers.CharField(allow_null=True)
+    cgpa = serializers.CharField(allow_null=True)
+    scale = serializers.CharField(allow_null=True)
+    working = serializers.CharField(allow_blank=True)
+    indicative = serializers.BooleanField()
+
+
+class ProgrammeNotShownSerializer(serializers.Serializer):
+    not_admissible = serializers.IntegerField()
+
+
+class ProgrammeSearchResponseSerializer(serializers.Serializer):
+    country = serializers.CharField()
+    count = serializers.IntegerField()
+    page = serializers.IntegerField()
+    page_size = serializers.IntegerField()
+    results = ProgrammeResultSerializer(many=True)
+    not_shown = ProgrammeNotShownSerializer()
+    your_grade = YourGradeSerializer(allow_null=True)
+
+
 def programme_result(programme: Programme, evaluated: dict, *, detail: bool = False) -> dict:
     institution = programme.institution
     data = {

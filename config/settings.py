@@ -395,6 +395,11 @@ SPECTACULAR_SETTINGS = {
         "ScamReportStatusEnum": "apps.jobs.models.ScamReport.Status",
         "HandoffStatusEnum": "apps.catalogue.models.AgencyHandoff.Status",
         "InboxConnectionStatusEnum": "apps.tracking.models.InboxConnection.Status",
+        "RequirementKindEnum": "apps.catalogue.models.Requirement.Kind",
+        "StudyProgrammeLevelEnum": "apps.catalogue.models.Programme.Level",
+        # Admissibility checks and scholarship eligibility checks share one
+        # pass/fail/unknown outcome vocabulary.
+        "CheckOutcomeEnum": ["pass", "fail", "unknown"],
     },
 }
 

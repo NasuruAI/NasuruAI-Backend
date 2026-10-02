@@ -310,3 +310,33 @@ def mark_pack_ready(candidate_id, job_id) -> None:
         move(app.candidate, app.pk, State.PACK_READY, app.version, actor=Event.Actor.SYSTEM)
     except TrackingError:
         pass
+
+
+def deadlines_for(candidate) -> list[dict]:
+    """Every deadline on the candidate's own board (web.md §10.4): a
+    programme card's intake deadline. Nothing beyond what's already tracked —
+    only "application" deadlines exist here today; scholarship, deposit and
+    visa deadlines aren't modelled yet."""
+    cards = (
+        Application.objects.filter(candidate=candidate, archived=False, intake__deadline__isnull=False)
+        .select_related("intake")
+        .order_by("intake__deadline")
+    )
+    results = []
+    for card in cards:
+        if card.intake is None:  # excluded by intake__deadline__isnull=False above; narrows for mypy
+            continue
+        results.append(
+            {
+                "id": card.pk,
+                "type": "application",
+                "kind": card.kind,
+                "title": card.title,
+                "organisation": card.organisation,
+                "country": card.country,
+                "state": card.state,
+                "date": card.intake.deadline,
+                "note": card.intake.deadline_note,
+            }
+        )
+    return results

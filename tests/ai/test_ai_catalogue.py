@@ -305,6 +305,54 @@ def test_search_needs_a_destination(ai_user):
     assert client.get(f"{BASE}/study/programmes/").data["code"] == "no_destination"
 
 
+def test_extra_filters_narrow_the_results(ai_client, candidate, uk):
+    assert titles(ai_client.get(f"{BASE}/study/programmes/", {"subject": "Analytics"})) == [
+        "MSc Business Analytics"
+    ]
+    assert (
+        titles(ai_client.get(f"{BASE}/study/programmes/", {"subject": "Mathematics"})) == []
+    )  # not admissible
+    assert titles(ai_client.get(f"{BASE}/study/programmes/", {"city": "London"})) == [
+        "MSc Data Science",
+        "MSc Business Analytics",
+    ]
+    assert titles(ai_client.get(f"{BASE}/study/programmes/", {"city": "Berlin"})) == []
+    assert titles(ai_client.get(f"{BASE}/study/programmes/", {"post_study_work": "true"})) == [
+        "MSc Data Science"
+    ]
+
+    # MSc Data Science totals £33,300 (₦66.6m); MSc Business Analytics totals £43,300 (₦86.6m).
+    cheap_only = ai_client.get(f"{BASE}/study/programmes/", {"tuition_max": "70000000"})
+    assert titles(cheap_only) == ["MSc Data Science"]
+
+    intake = uk["cheap"].intakes.get()
+    within = ai_client.get(
+        f"{BASE}/study/programmes/", {"intake_within": (intake.deadline - timezone.localdate()).days}
+    )
+    assert titles(within) == ["MSc Data Science"]
+    assert titles(ai_client.get(f"{BASE}/study/programmes/", {"intake_within": 1})) == []
+
+
+def test_has_scholarships_filter(ai_client, candidate, uk, source):
+    assert titles(ai_client.get(f"{BASE}/study/programmes/", {"has_scholarships": "true"})) == []
+    Scholarship.objects.create(
+        name="Merit Award",
+        provider="Example University",
+        countries=["GB"],
+        levels=["master"],
+        nationalities=["*"],
+        institution=uk["institution"],
+        automatic=True,
+        value_amount=Decimal("5000"),
+        value_currency="GBP",
+        source=source,
+    )
+    assert set(titles(ai_client.get(f"{BASE}/study/programmes/", {"has_scholarships": "true"}))) == {
+        "MSc Data Science",
+        "MSc Business Analytics",
+    }
+
+
 # --- Scholarships -----------------------------------------------------------------------------
 
 
@@ -337,6 +385,51 @@ def test_seeded_scholarships_are_unverified_and_never_overwrite_edits(source):
     call_command("seed_scholarships")
     assert Scholarship.objects.get(pk=chevening.pk).value_text == "Full tuition and a monthly stipend"
     assert Scholarship.objects.count() == 9
+
+
+def test_scholarship_detail_explains_eligibility(ai_client, candidate, source):
+    open_award = Scholarship.objects.create(
+        name="For Nigerians",
+        provider="P",
+        countries=["GB"],
+        levels=["master"],
+        nationalities=["NG"],
+        source=source,
+    )
+    data = ai_client.get(f"{BASE}/study/scholarships/{open_award.pk}/", {"level": "master"}).data
+    assert data["status"] == "eligible"
+    by_kind = {check["kind"]: check for check in data["checks"]}
+    assert by_kind["nationality"]["outcome"] == "pass"
+    assert by_kind["country"]["outcome"] == "pass"
+    assert by_kind["level"]["outcome"] == "pass"
+    assert by_kind["deadline"]["outcome"] == "pass"
+
+    closed = Scholarship.objects.create(
+        name="Kenyans only",
+        provider="P",
+        countries=["GB"],
+        levels=["doctorate"],
+        nationalities=["KE"],
+        deadline=timezone.localdate() - timedelta(days=1),
+        source=source,
+    )
+    data = ai_client.get(f"{BASE}/study/scholarships/{closed.pk}/", {"level": "master"}).data
+    assert data["status"] == "not_eligible"
+    by_kind = {check["kind"]: check for check in data["checks"]}
+    assert by_kind["nationality"]["outcome"] == "fail"
+    assert by_kind["level"]["outcome"] == "fail"
+    assert by_kind["deadline"]["outcome"] == "fail"
+
+
+def test_scholarship_detail_is_unknown_without_a_nationality_on_file(ai_client, ai_user, source):
+    candidate = candidate_services.get_or_create_candidate(ai_user)
+    candidate_services.choose_destination(candidate, "GB")
+    award = Scholarship.objects.create(
+        name="For Nigerians", provider="P", countries=["GB"], nationalities=["NG"], source=source
+    )
+    data = ai_client.get(f"{BASE}/study/scholarships/{award.pk}/").data
+    assert data["status"] == "maybe"
+    assert next(c for c in data["checks"] if c["kind"] == "nationality")["outcome"] == "unknown"
 
 
 def test_my_grade_shows_the_working(ai_client, candidate):
