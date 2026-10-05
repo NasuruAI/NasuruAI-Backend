@@ -68,7 +68,7 @@ dev = [
     "pytest==9.1.1",
     "pytest-django==4.14.0",
     "factory-boy==3.3.3",
-    "ruff==0.16.8",
+    "ruff==0.16.10",
     "pytest-cov==7.1.0",              # coverage gate in CI
     # Type checking: run by the pre-commit hook and CI.
     "mypy==2.3.1",
