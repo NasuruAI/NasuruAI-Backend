@@ -17,7 +17,7 @@ services:
       # Host ports are offset to avoid clashing with other local stacks.
       - "5442:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - nasuru_pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U nasuru -d nasuru"]
       interval: 5s
@@ -96,6 +96,10 @@ services:
       redis: {condition: service_healthy}
 
 volumes:
-  pgdata:
+  # Explicitly named, not "pgdata": Compose auto-names volumes from the
+  # project (directory) name, and another, unrelated project also run from a
+  # directory called "backend" collided with that default here (its database
+  # was "mirror", not this project's "nasuru" — see git history).
+  nasuru_pgdata:
   redisdata:
   media:

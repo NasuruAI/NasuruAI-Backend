@@ -31,6 +31,7 @@ class CardSerializer(serializers.ModelSerializer):
     state_label = serializers.CharField(source="get_state_display", read_only=True)
     next_states = serializers.SerializerMethodField()
     deadline = serializers.DateField(source="intake.deadline", default=None, read_only=True)
+    pending_suggestion = serializers.SerializerMethodField()
 
     class Meta:
         model = Application
@@ -51,11 +52,28 @@ class CardSerializer(serializers.ModelSerializer):
             "visa_outcome",
             "deadline",
             "notes",
+            "pending_suggestion",
             "updated_at",
         )
 
     def get_next_states(self, obj) -> list[dict]:
         return [{"state": s, "label": State(s).label} for s in State.values if s in TRANSITIONS[obj.state]]
+
+    def get_pending_suggestion(self, obj) -> dict | None:
+        """The board shows at most one dashed "suggested move" ghost per card
+        (web.md §11.1); `pending_suggestions` is prefetched by BoardView."""
+        pending = getattr(obj, "pending_suggestions", None)
+        if pending is None:
+            pending = list(obj.suggestions.filter(status=Suggestion.Status.PENDING)[:1])
+        if not pending:
+            return None
+        suggestion = pending[0]
+        return {
+            "id": str(suggestion.id),
+            "proposed_state": suggestion.proposed_state,
+            "proposed_state_label": State(suggestion.proposed_state).label,
+            "summary": suggestion.summary,
+        }
 
 
 class CardDetailSerializer(CardSerializer):

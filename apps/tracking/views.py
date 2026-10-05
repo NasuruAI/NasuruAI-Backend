@@ -1,5 +1,6 @@
 """The application board (US-503): cards by state, moves with version checks."""
 
+from django.db.models import Prefetch
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -46,8 +47,16 @@ def _error(exc: services.TrackingError) -> Response:
 class BoardView(APIView):
     @extend_schema(operation_id="ai_board_list", responses={200: dict})
     def get(self, request):
-        cards = Application.objects.filter(candidate=_candidate(request), archived=False).select_related(
-            "intake"
+        cards = (
+            Application.objects.filter(candidate=_candidate(request), archived=False)
+            .select_related("intake")
+            .prefetch_related(
+                Prefetch(
+                    "suggestions",
+                    queryset=Suggestion.objects.filter(status=Suggestion.Status.PENDING),
+                    to_attr="pending_suggestions",
+                )
+            )
         )
         columns: dict[str, list] = {state: [] for state in State.values}
         for card in cards:
