@@ -103,6 +103,7 @@ class FundsCheckSerializer(serializers.ModelSerializer):
             "documents",
             "route",
             "status",
+            "extracted",
             "results",
             "task_id",
             "error",
