@@ -262,6 +262,27 @@ def test_preferences_can_be_read_and_changed_within_the_rules(ai_client, user):
     assert refused.status_code == 400
 
 
+def test_quiet_hours_can_be_set_and_cleared_through_preferences(ai_client, user):
+    set_response = ai_client.put(
+        f"{BASE}/me/notifications/preferences/",
+        {"changes": [], "quiet_hours": {"start": "22:00:00", "end": "07:00:00"}},
+        format="json",
+    )
+    assert set_response.status_code == 200
+    assert set_response.data["quiet_hours"] == {"start": time(22, 0), "end": time(7, 0)}
+    profile = StudentProfile.objects.get(user=user)
+    assert profile.quiet_hours_start.isoformat() == "22:00:00"
+    assert profile.quiet_hours_end.isoformat() == "07:00:00"
+
+    cleared = ai_client.put(
+        f"{BASE}/me/notifications/preferences/",
+        {"changes": [], "quiet_hours": {"start": None, "end": None}},
+        format="json",
+    )
+    assert cleared.status_code == 200
+    assert cleared.data["quiet_hours"] == {"start": None, "end": None}
+
+
 def test_devices_register_move_between_accounts_and_delete(ai_client, user, django_user_model):
     first = ai_client.post(
         f"{BASE}/me/devices/",

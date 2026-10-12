@@ -10,6 +10,8 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.notifications.preferences import set_quiet_hours
+
 from . import services
 from .models import Device
 from .serializers import DeviceSerializer, PreferenceChangesSerializer
@@ -30,6 +32,9 @@ class NotifyPreferencesView(APIView):
                     services.set_preference(
                         request.user, change["category"], change["channel"], change["enabled"]
                     )
+                if "quiet_hours" in body.validated_data:
+                    hours = body.validated_data["quiet_hours"]
+                    set_quiet_hours(request.user, hours["start"], hours["end"])
         except ValueError as exc:
             return Response({"detail": str(exc), "code": "not_allowed"}, status=status.HTTP_400_BAD_REQUEST)
         return Response(services.describe(request.user))

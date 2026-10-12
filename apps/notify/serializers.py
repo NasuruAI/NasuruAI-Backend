@@ -25,5 +25,14 @@ class PreferenceChangeSerializer(serializers.Serializer):
     enabled = serializers.BooleanField()
 
 
+class NotifyQuietHoursSerializer(serializers.Serializer):
+    """Prefixed: apps.notifications already has its own QuietHoursSerializer,
+    and an identical component name under both breaks the OpenAPI schema."""
+
+    start = serializers.TimeField(allow_null=True)
+    end = serializers.TimeField(allow_null=True)
+
+
 class PreferenceChangesSerializer(serializers.Serializer):
-    changes = PreferenceChangeSerializer(many=True)
+    changes = PreferenceChangeSerializer(many=True, required=False, default=list)
+    quiet_hours = NotifyQuietHoursSerializer(required=False)
