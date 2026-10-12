@@ -72,7 +72,7 @@ dev = [
     "pytest-cov==7.1.0",              # coverage gate in CI
     # Type checking: run by the pre-commit hook and CI.
     "mypy==2.3.1",
-    "django-stubs[compatible-mypy]==6.1.1",
+    "django-stubs[compatible-mypy]==6.1.2",
     "djangorestframework-stubs[compatible-mypy]==3.18.1",
     "pre-commit==4.6.2",              # runs lint and mypy on every commit
 ]
