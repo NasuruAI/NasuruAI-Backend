@@ -5,7 +5,9 @@ from decimal import Decimal
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status, viewsets
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasAdminPermission
@@ -13,7 +15,7 @@ from apps.candidates import services as candidate_services
 from apps.candidates.models import DESTINATIONS
 from apps.sources.views import ResearchPermission
 
-from . import handoff, services
+from . import grades, handoff, services
 from .models import AgencyHandoff, Institution, Intake, Programme, Requirement, Scholarship
 from .serializers import (
     CatalogueInstitutionSerializer,
@@ -22,6 +24,7 @@ from .serializers import (
     CataloguePublicScholarshipSerializer,
     CatalogueRequirementSerializer,
     CatalogueScholarshipSerializer,
+    GradeToolSerializer,
     HandoffDisclosureSerializer,
     HandoffRequestSerializer,
     HandoffSerializer,
@@ -29,6 +32,7 @@ from .serializers import (
     ProgrammeSearchResponseSerializer,
     ScholarshipDetailSerializer,
     StaffHandoffSerializer,
+    YourGradeSerializer,
     programme_result,
 )
 
@@ -189,6 +193,21 @@ class GradeView(APIView):
                 "converted": applicant.converted.as_dict() if applicant.converted else None,
             }
         )
+
+
+class GradeToolView(APIView):
+    """The free public grade converter (web.md §3.3): a typed-in result, no
+    account. Reuses the same conversion as the signed-in view."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_classes = [AnonRateThrottle]
+
+    @extend_schema(request=GradeToolSerializer, responses={200: YourGradeSerializer})
+    def post(self, request):
+        body = GradeToolSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        return Response(grades.convert(body.validated_data["grade"]).as_dict())
 
 
 # --- Researchers --------------------------------------------------------------------------------

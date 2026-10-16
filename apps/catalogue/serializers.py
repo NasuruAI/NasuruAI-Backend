@@ -305,6 +305,12 @@ class ProgrammeDetailSerializer(ProgrammeResultSerializer):
     intakes = CatalogueIntakeSerializer(many=True)
 
 
+class GradeToolSerializer(serializers.Serializer):
+    """Input for the free public grade converter (web.md §3.3)."""
+
+    grade = serializers.CharField(max_length=120)
+
+
 class YourGradeSerializer(serializers.Serializer):
     as_written = serializers.CharField(allow_blank=True)
     uk_class = serializers.CharField(allow_null=True)

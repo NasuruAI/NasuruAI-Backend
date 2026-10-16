@@ -283,3 +283,28 @@ class PointsOverridesSerializer(serializers.Serializer):
 
 class PointsToolSerializer(serializers.Serializer):
     inputs = serializers.DictField()
+
+
+class EligibilityToolSerializer(serializers.Serializer):
+    """Typed answers for the free public eligibility tool (web.md §3.3). Every
+    answer but the destination is optional: a blank reads as 'we don't know yet',
+    never 'no' (apps.rules.context.build)."""
+
+    country = serializers.CharField(max_length=2)
+    nationality = serializers.CharField(max_length=2, required=False, default="NG")
+    age = serializers.IntegerField(min_value=16, max_value=100, required=False, allow_null=True)
+    education = serializers.ChoiceField(
+        choices=["secondary", "vocational", "diploma", "bachelor", "master", "doctorate"],
+        required=False,
+        allow_blank=True,
+    )
+    work_years = serializers.IntegerField(min_value=0, max_value=50, required=False, default=0)
+    english = serializers.ChoiceField(
+        choices=["A1", "A2", "B1", "B2", "C1", "C2", "native"], required=False, allow_blank=True
+    )
+    savings_band = serializers.ChoiceField(
+        choices=["under_1m", "1m_5m", "5m_15m", "15m_40m", "over_40m"],
+        required=False,
+        allow_blank=True,
+    )
+    dependants = serializers.IntegerField(min_value=0, max_value=20, required=False, default=0)

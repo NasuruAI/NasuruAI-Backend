@@ -8,13 +8,14 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from apps.candidates import services as candidate_services
 from apps.candidates.models import DESTINATIONS
 from apps.sources.views import ResearchPermission
 
-from . import engine, points, services
+from . import context, engine, points, services
 from .context import VARIABLES
 from .models import EligibilityResult, NationalityGate, Route, RuleVersion
 from .serializers import (
@@ -23,6 +24,7 @@ from .serializers import (
     EligibilityChangeSerializer,
     EligibilityDetailSerializer,
     EligibilityListSerializer,
+    EligibilityToolSerializer,
     PointsOverridesSerializer,
     PointsResultSerializer,
     PointsToolSerializer,
@@ -350,3 +352,82 @@ class PointsToolView(APIView):
         except (points.NoScheme, ValidationError) as exc:
             return _points_error(exc)
         return _points_response(result)
+
+
+def _profile_from_answers(data: dict) -> dict:
+    """Build a transient confirmed-profile dict (apps.rules.context.build's
+    input) from the public tool's typed answers. Unanswered fields are left
+    out so the evaluator reads them as UNKNOWN, not 'no'."""
+    questionnaire = {
+        "nationality": (data.get("nationality") or "NG").upper(),
+        "second_nationality": None,
+        "age": data.get("age"),
+        "marital_status": None,
+        "dependants": data.get("dependants") or 0,
+        "partner_accompanying": None,
+        "savings_band": data.get("savings_band") or None,
+        "previous_refusals": None,
+        "open_to_study": None,
+        "open_to_retrain": None,
+    }
+    return {
+        "derived": {"months_of_experience": (data.get("work_years") or 0) * 12},
+        "questionnaire": questionnaire,
+        "education": [{"level": data["education"]}] if data.get("education") else [],
+        "test_scores": [],
+        "languages": [{"language": "english", "level": data["english"]}] if data.get("english") else [],
+        "occupation": None,
+    }
+
+
+class EligibilityToolView(APIView):
+    """The free public eligibility check (web.md §3.3): typed answers, no
+    account, nothing stored. Evaluates the destination's routes with the same
+    engine the signed-in list uses."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_classes = [AnonRateThrottle]
+
+    @extend_schema(request=EligibilityToolSerializer, responses=EligibilityListSerializer)
+    def post(self, request):
+        body = EligibilityToolSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        country = body.validated_data["country"].upper()
+        if country not in DESTINATIONS:
+            return Response(
+                {"detail": "Unknown destination.", "code": "unsupported_destination"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        today = timezone.localdate()
+        ctx = context.build(_profile_from_answers(body.validated_data), today=today)
+        routes = list(Route.objects.filter(is_active=True, country=country))
+        route_ids = [route.pk for route in routes]
+        rules = engine.rules_in_force(route_ids, today)
+        gates = engine.gates_in_force(route_ids, today)
+        now = timezone.now()
+        results = []
+        for route in routes:
+            result = engine.evaluate_route(ctx, rules.get(route.pk, []), gates.get(route.pk, []))
+            results.append(
+                EligibilityResult(
+                    route=route,
+                    status=result.status,
+                    gaps=result.gaps,
+                    reasons=result.reasons,
+                    uses_stale_rules=result.uses_stale_rules,
+                    computed_at=now,
+                )
+            )
+        # Blocked routes first (principles A2: the honest answer comes first).
+        results.sort(key=lambda r: (r.status != Status.BLOCKED, r.route.display_order, r.route.name))
+        return Response(
+            EligibilityListSerializer(
+                {
+                    "country": country,
+                    "ruleset_version": engine.current_ruleset_version(),
+                    "profile_version": 0,
+                    "results": results,
+                }
+            ).data
+        )

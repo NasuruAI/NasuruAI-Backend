@@ -161,6 +161,7 @@ urlpatterns = [
     path("me/changes/", rule_views.ChangesView.as_view(), name="me-changes"),
     path("me/points/<slug:scheme>/", rule_views.PointsView.as_view(), name="me-points"),
     path("tools/points/<slug:scheme>/", rule_views.PointsToolView.as_view(), name="points-tool"),
+    path("tools/eligibility/", rule_views.EligibilityToolView.as_view(), name="tools-eligibility"),
     # The plan (M1-11) and the family share view (M0-7).
     path("me/plan/", pathway_views.PlanView.as_view(), name="me-plan"),
     path("me/plan/pathways/", pathway_views.PathwaysView.as_view(), name="me-pathways"),
@@ -287,6 +288,7 @@ urlpatterns = [
         name="study-scholarship",
     ),
     path("me/grade/", catalogue_views.GradeView.as_view(), name="me-grade"),
+    path("tools/grade/", catalogue_views.GradeToolView.as_view(), name="tools-grade"),
     # The browser extension (M3-9): pairing from a signed-in session, then
     # endpoints that accept only the extension's scoped token.
     path(
