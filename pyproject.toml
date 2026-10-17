@@ -10,15 +10,15 @@ requires-python = "==3.13.*"
 dependencies = [
     # --- Core ---
     "Django==5.2.17",
-    "djangorestframework==3.18.1",
+    "djangorestframework==3.18.3",
     "django-environ==0.14.0",
     "psycopg[binary]==3.3.6",
     "django-cors-headers==4.9.0",
     # --- Auth ---
     "djangorestframework-simplejwt==5.5.1",
-    "django-otp==1.7.3",              # TOTP for staff and the Django admin
+    "django-otp==1.7.4",              # TOTP for staff and the Django admin
     "qrcode==8.2",                    # TOTP enrolment QR codes
-    "phonenumbers==9.0.40",           # phone sign-up: one E.164 number however it is typed
+    "phonenumbers==9.0.41",           # phone sign-up: one E.164 number however it is typed
     # --- Async / queue ---
     "celery==5.6.3",
     "redis==8.1.0",
@@ -31,13 +31,13 @@ dependencies = [
     # Vercel AI Gateway (OpenAI-compatible)
     "openai==1.97.1",
     # Playwright for JavaScript-heavy sites (WAF bypass, make-it-in-germany.com, etc.)
-    "playwright==1.50.0",
+    "playwright==1.64.0",
     # --- Storage: Cloudflare R2 ---
     # R2 exposes the S3 API, so these are how Django reaches it. There is no
     # AWS dependency and no AWS account involved — the S3 protocol is simply
     # what R2 speaks, and no non-S3 client for it exists.
     "django-storages[s3]==1.14.6",
-    "boto3==1.43.107",
+    "boto3==1.43.113",
     "Pillow==12.3.0",                 # school logos / image uploads
     # --- Blog ---
     # Post bodies are authored in Markdown and rendered server-side, so the
@@ -50,16 +50,16 @@ dependencies = [
     # Claude drafts outlines, bodies and search metadata for the editorial
     # team. Optional at runtime: without ANTHROPIC_API_KEY the composer still
     # works, it just has no assist.
-    "anthropic==1.11.0",
+    "anthropic==1.13.0",
     # --- Security / ops ---
     "cryptography==50.0.2",           # gateway key encryption at rest
     "django-ratelimit==4.1.0",
-    "django-filter==26.1",
+    "django-filter==26.2",
     "drf-spectacular==0.30.0",        # OpenAPI schema for the Next.js client
     "gunicorn==26.2.0",
     "whitenoise==6.12.0",
-    "sentry-sdk==2.71.0",
-    "pgvector==0.5.0",                # vector similarity for job fit (B9)
+    "sentry-sdk==2.72.0",
+    "pgvector==0.5.1",                # vector similarity for job fit (B9)
     # CVs and cover letters (B12). Both pure Python: no system libraries to
     # install, which WeasyPrint would need on Windows and in the image.
     "python-docx==1.2.0",
