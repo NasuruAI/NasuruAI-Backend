@@ -6,6 +6,7 @@
   publisher a 304 instead of the whole document.
 * A per-host token bucket and circuit breaker (apps.taskq.ratelimit): we never
   hammer a government site, and a site that is down stops costing us retries.
+* For JavaScript-heavy sites (WAF-protected), uses Playwright with stealth mode.
 """
 
 from __future__ import annotations
@@ -24,6 +25,14 @@ from apps.taskq.errors import PermanentTaskError, TransientTaskError
 from . import normalize
 
 logger = logging.getLogger(__name__)
+
+# Hosts that need Playwright rendering (WAF-protected, JavaScript-heavy)
+PLAYWRIGHT_HOSTS = {
+    "www.make-it-in-germany.com",
+    "www.bundesregierung.de",
+    "www.auswaertiges-amt.de",
+    # Add more as needed
+}
 
 
 def user_agent() -> str:
@@ -109,7 +118,10 @@ def _limits(host: str):
 
 def fetch(url: str, *, etag: str = "", last_modified: str = "") -> Fetched:
     """Fetch and normalise ``url``. Raises :class:`FetchBlocked` or
-    :class:`FetchFailed`; rate limits raise :class:`apps.taskq.errors.Waiting`."""
+    :class:`FetchFailed`; rate limits raise :class:`apps.taskq.errors.Waiting`.
+
+    For JavaScript-heavy sites (WAF-protected), uses Playwright with stealth mode.
+    """
     if not robots_allows(url):
         raise FetchBlocked(f"robots.txt disallows {url}")
 
@@ -118,6 +130,44 @@ def fetch(url: str, *, etag: str = "", last_modified: str = "") -> Fetched:
         breaker.check()
         bucket.take_or_wait()
 
+    host = _host(url)
+
+    # Use Playwright for known WAF-protected hosts
+    if host in PLAYWRIGHT_HOSTS:
+        logger.info("Using Playwright fetcher for %s", host)
+        try:
+            from .playwright_fetch import fetch_with_playwright_fallback
+
+            status, headers, text, final_url = fetch_with_playwright_fallback(
+                url, etag=etag, last_modified=last_modified
+            )
+
+            if status == 304:
+                return Fetched(not_modified=True, etag=etag, last_modified=last_modified)
+
+            if status >= 400:
+                raise FetchFailed(f"HTTP {status} from {url}", status=status)
+
+            text = normalize.normalize(text, headers.get("content-type", ""))
+            return Fetched(
+                not_modified=False,
+                text=text,
+                hash=normalize.content_hash(text),
+                etag=headers.get("etag", ""),
+                last_modified=headers.get("last-modified", ""),
+            )
+        except (FetchFailed, FetchBlocked):
+            # An HTTP status we deliberately raised (e.g. a 403 challenge page):
+            # let it through with its status intact, don't mask it as a generic
+            # browser failure.
+            raise
+        except Exception as exc:
+            logger.exception("Playwright fetch failed for %s: %s", url, exc)
+            raise FetchFailed(f"Playwright fetch failed for {url}: {type(exc).__name__}") from exc
+
+    # Standard fetch for regular hosts. The token bucket and circuit breaker
+    # were already consumed once above (they gate every host), so don't take
+    # from them again here.
     headers = {"User-Agent": user_agent(), "Accept": "text/html,application/json,text/csv;q=0.9,*/*;q=0.5"}
     if etag:
         headers["If-None-Match"] = etag
@@ -149,7 +199,9 @@ def fetch(url: str, *, etag: str = "", last_modified: str = "") -> Fetched:
         except ValueError:
             pass
         raise FetchFailed(
-            f"HTTP {response.status} from {url}", status=response.status, retry_after=retry_after
+            f"HTTP {response.status} from {url}",
+            status=response.status,
+            retry_after=retry_after,
         )
 
     if breaker is not None:

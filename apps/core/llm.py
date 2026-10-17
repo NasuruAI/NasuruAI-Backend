@@ -167,6 +167,8 @@ def is_enabled() -> bool:
     backend = getattr(settings, "AI_LLM_BACKEND", "anthropic")
     if backend == "fake":
         return True
+    if backend == "vercel":
+        return bool(getattr(settings, "AI_GATEWAY_API_KEY", ""))
     return bool(getattr(settings, "ANTHROPIC_API_KEY", ""))
 
 
@@ -221,6 +223,8 @@ def get_backend() -> LlmBackend:
     backend = getattr(settings, "AI_LLM_BACKEND", "anthropic")
     if backend == "fake":
         return FakeLlm.instance()
+    if backend == "vercel":
+        return VercelBackend()
     if backend == "anthropic":
         return AnthropicBackend()
     raise LlmUnavailable(f"Unknown AI_LLM_BACKEND {backend!r}.")
@@ -434,6 +438,114 @@ class AnthropicBackend:
             stop_reason=stop_reason,
             usage=usage,
             request_id=getattr(response, "_request_id", None),
+            latency_ms=latency_ms,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Vercel AI Gateway backend (OpenAI-compatible)
+# ---------------------------------------------------------------------------
+
+
+class VercelBackend:
+    """Vercel AI Gateway backend using OpenAI-compatible API.
+
+    Set AI_LLM_BACKEND="vercel" and AI_GATEWAY_API_KEY in settings.
+    Models are configured via AI_MODELS per tier.
+    """
+
+    def __init__(self, client=None):
+        self._client = client
+
+    def client(self):
+        if self._client is not None:
+            return self._client
+        key = getattr(settings, "AI_GATEWAY_API_KEY", "")
+        if not key:
+            raise LlmUnavailable("AI_GATEWAY_API_KEY is not set.")
+        try:
+            from openai import OpenAI
+        except ImportError as exc:  # pragma: no cover - declared dependency
+            raise LlmUnavailable("The openai package is not installed.") from exc
+        base_url = getattr(settings, "AI_GATEWAY_BASE_URL", "https://ai-gateway.vercel.sh/v1")
+        timeout = float(getattr(settings, "AI_LLM_TIMEOUT_SECONDS", 60))
+        max_retries = int(getattr(settings, "AI_LLM_SDK_RETRIES", 0))
+        self._client = OpenAI(
+            api_key=key,
+            base_url=base_url,
+            timeout=timeout,
+            max_retries=max_retries,
+        )
+        return self._client
+
+    def build_params(self, request: LlmRequest) -> dict:
+        tier = request.tier
+        params: dict[str, Any] = {
+            "model": model_for(tier),
+            "max_tokens": request.max_tokens,
+            "messages": [
+                {"role": "system", "content": request.system},
+                *request.messages,
+            ],
+        }
+        if request.schema is not None:
+            # OpenAI structured outputs via response_format
+            params["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": request.schema.__name__,
+                    "schema": json_schema_for(request.schema),
+                    "strict": True,
+                },
+            }
+        return params
+
+    def send(self, request: LlmRequest) -> LlmResult:
+        import openai
+
+        params = self.build_params(request)
+        client = self.client()
+        started = time.monotonic()
+        try:
+            response = client.chat.completions.create(**params)
+        except openai.RateLimitError as exc:
+            raise LlmTransientError("Rate limited by the model provider.") from exc
+        except openai.APITimeoutError as exc:
+            raise LlmTransientError("Model request timed out.") from exc
+        except openai.APIConnectionError as exc:
+            raise LlmTransientError("Could not reach the model provider.") from exc
+        except openai.APIStatusError as exc:
+            if exc.status_code in (408, 409) or exc.status_code >= 500:
+                raise LlmTransientError(f"Provider error {exc.status_code}.") from exc
+            if exc.status_code == 403:
+                raise LlmPermanentError("Provider requires billing setup or valid credentials.") from exc
+            raise LlmPermanentError(f"Provider rejected the request ({exc.status_code}).") from exc
+
+        return self._to_result(request, response, int((time.monotonic() - started) * 1000))
+
+    def _to_result(self, request: LlmRequest, response, latency_ms: int) -> LlmResult:
+        choice = response.choices[0]
+        finish_reason = getattr(choice, "finish_reason", None)
+        if finish_reason == "refusal":
+            raise LlmRefused("The model declined this request.")
+        if finish_reason == "length":
+            raise LlmTruncated("The model ran out of output room.")
+
+        text = choice.message.content or ""
+        usage_data = getattr(response, "usage", None)
+        usage = LlmUsage(
+            input_tokens=getattr(usage_data, "prompt_tokens", 0) or 0,
+            output_tokens=getattr(usage_data, "completion_tokens", 0) or 0,
+            cache_read_input_tokens=0,
+            cache_creation_input_tokens=0,
+        )
+        return LlmResult(
+            text=text,
+            model=getattr(response, "model", model_for(request.tier)),
+            tier=request.tier,
+            stop_reason=finish_reason,
+            usage=usage,
+            request_id=getattr(response, "id", None),
             latency_ms=latency_ms,
         )
 

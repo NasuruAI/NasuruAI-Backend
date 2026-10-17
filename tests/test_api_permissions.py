@@ -9,6 +9,7 @@ and payment credentials.
 from decimal import Decimal
 
 import pytest
+from django.test import override_settings
 
 from apps.applications.models import ChecklistItemInstance
 from apps.applications.services import generate_checklist
@@ -16,10 +17,12 @@ from apps.applications.services import generate_checklist
 
 @pytest.mark.django_db
 class TestAccessFeeGate:
+    @override_settings(BYPASS_ACCESS_FEE=False)
     def test_an_unpaid_student_cannot_reach_applications(self, as_student):
         response = as_student.get("/api/applications/")
         assert response.status_code == 403
 
+    @override_settings(BYPASS_ACCESS_FEE=False)
     def test_the_paywall_403_is_distinguishable_from_a_plain_forbidden(self, as_student):
         """The frontend routes to checkout on this code, so it has to be in the body."""
         body = as_student.get("/api/applications/").json()

@@ -4,6 +4,7 @@ Every rule here is enforced server-side. Hiding a button in the Next.js UI is a
 usability choice, never a security boundary (plan §3.4).
 """
 
+from django.conf import settings
 from rest_framework.exceptions import ErrorDetail
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
@@ -37,6 +38,9 @@ class HasPlatformAccess(BasePermission):
     carries ``code: "access_fee_required"`` so the frontend can send the student
     to checkout instead of showing a bare "forbidden"; DRF only puts that code
     in the body via apps.core.exceptions.exception_handler.
+
+    In local development, ``BYPASS_ACCESS_FEE=True`` grants access to all
+    students without requiring payment.
     """
 
     message = ErrorDetail("Your platform access is not active yet.", code="access_fee_required")
@@ -46,6 +50,9 @@ class HasPlatformAccess(BasePermission):
         if not (user and user.is_authenticated):
             return False
         if user.is_agency_staff:
+            return True
+        # Allow bypass in local development for testing
+        if getattr(settings, "BYPASS_ACCESS_FEE", False):
             return True
         profile = getattr(user, "student_profile", None)
         return bool(profile and profile.has_platform_access)

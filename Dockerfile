@@ -22,7 +22,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never \
     UV_PYTHON=/usr/local/bin/python3 \
-    PATH="/opt/venv/bin:$PATH"
+    PATH="/opt/venv/bin:$PATH" \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 
 WORKDIR /app
 
@@ -46,6 +47,15 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project \
     && apt-get purge -y build-essential && apt-get autoremove -y \
     && /usr/local/bin/python3 -m pip uninstall --yes pip
+
+# Chromium for the WAF-bypass source fetcher (apps/sources/playwright_fetch.py):
+# the browser queue renders JS-heavy government sites that block plain HTTP.
+# Installed to PLAYWRIGHT_BROWSERS_PATH (a shared path, not a user home) and
+# made world-readable so the non-root runtime user can launch it. --with-deps
+# pulls the OS libraries the browser needs; its apt lists are then dropped.
+RUN playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/* \
+    && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
 
 COPY . .
 

@@ -149,6 +149,44 @@ def test_an_open_circuit_makes_the_task_wait_instead_of_calling(web, redis, sett
     assert len(web.requests) == calls, "no request while the circuit is open"
 
 
+# --- WAF-protected hosts, fetched through Playwright -----------------------------
+
+WAF_URL = "https://www.make-it-in-germany.com/en/visa/blue-card"
+
+
+def _fake_playwright(monkeypatch, result):
+    """Stand in for the headless browser: fetch() imports
+    fetch_with_playwright_fallback lazily, so patch it on its own module."""
+    from apps.sources import playwright_fetch
+
+    monkeypatch.setattr(playwright_fetch, "fetch_with_playwright_fallback", lambda *a, **k: result)
+
+
+def test_a_waf_host_is_fetched_through_playwright_and_normalised(web, monkeypatch):
+    html = "<html><body><h1>EU Blue Card</h1><p>You must earn €45,300.</p></body></html>"
+    _fake_playwright(monkeypatch, (200, {"content-type": "text/html"}, html, WAF_URL))
+    result = fetch.fetch(WAF_URL)
+    # The real page text is normalised — not the content-type string. (If the
+    # normalize() arguments were swapped, "EU Blue Card" would be absent.)
+    assert "EU Blue Card" in result.text
+    assert result.hash and not result.not_modified
+
+
+def test_a_waf_host_304_short_circuits(web, monkeypatch):
+    _fake_playwright(monkeypatch, (304, {}, "", WAF_URL))
+    result = fetch.fetch(WAF_URL, etag='"abc"')
+    assert result.not_modified and result.etag == '"abc"'
+
+
+def test_a_waf_host_error_status_is_not_stored_as_content(web, monkeypatch):
+    # A challenge/error page must raise, not be persisted as the document. (If
+    # the status were hardcoded to 200, this would silently store "Access denied".)
+    _fake_playwright(monkeypatch, (403, {"content-type": "text/html"}, "Access denied", WAF_URL))
+    with pytest.raises(fetch.FetchFailed) as info:
+        fetch.fetch(WAF_URL)
+    assert info.value.status == 403
+
+
 # --- The freshness workflow ------------------------------------------------------
 
 

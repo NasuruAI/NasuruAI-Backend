@@ -36,6 +36,10 @@ ALLOWED_HOSTS = env("DJANGO_ALLOWED_HOSTS")
 # Generate with:  python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 FIELD_ENCRYPTION_KEY = env("FIELD_ENCRYPTION_KEY", default="")
 
+# Bypass the platform access fee check for all students.
+# Useful for local development and testing. Never enable in production.
+BYPASS_ACCESS_FEE = env.bool("BYPASS_ACCESS_FEE", default=False)
+
 # --------------------------------------------------------------------------
 # Applications
 # --------------------------------------------------------------------------
@@ -525,6 +529,10 @@ EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.console.
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Nasuru <no-reply@nasuru.com>")
 FRONTEND_BASE_URL = env("FRONTEND_BASE_URL", default="http://localhost:3000")
 
+# Zeptomail configuration
+ZEPTOMAIL_API_KEY = env("ZEPTOMAIL_API_KEY", default="")
+ZEPTOMAIL_API_URL = env("ZEPTOMAIL_API_URL", default="https://cpaas.zoho.com/v1.1/email")
+
 # --------------------------------------------------------------------------
 # Payments (plan §5) — keys themselves live in PaymentGatewayConfig, encrypted.
 # --------------------------------------------------------------------------
@@ -555,7 +563,7 @@ BLOG_AI_MODEL = env("BLOG_AI_MODEL", default="claude-opus-5")
 # --------------------------------------------------------------------------
 # Nasuru AI (docs/nasuru-ai/architecture.md)
 # --------------------------------------------------------------------------
-# "anthropic" in every real environment; "fake" returns scripted responses and
+# "anthropic" | "vercel" | "fake" — "fake" returns scripted responses and
 # never touches the network (tests, and local work without a key).
 AI_LLM_BACKEND = env("AI_LLM_BACKEND", default="anthropic")
 # Call sites name a tier; this maps tiers to models. See apps/core/llm.py.
@@ -564,6 +572,9 @@ AI_MODELS = {
     "write": env("AI_MODEL_WRITE", default="claude-sonnet-5"),
     "judge": env("AI_MODEL_JUDGE", default="claude-opus-5-5"),
 }
+# Vercel AI Gateway (when AI_LLM_BACKEND="vercel")
+AI_GATEWAY_API_KEY = env("AI_GATEWAY_API_KEY", default="")
+AI_GATEWAY_BASE_URL = env("AI_GATEWAY_BASE_URL", default="https://ai-gateway.vercel.sh/v1")
 AI_LLM_TIMEOUT_SECONDS = env.int("AI_LLM_TIMEOUT_SECONDS", default=60)
 # Written answers are checked by the judge tier before they're shown
 # (architecture §7). Off only to save cost in development.

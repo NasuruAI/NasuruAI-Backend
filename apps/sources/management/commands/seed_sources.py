@@ -52,6 +52,49 @@ SOURCES = [
         "Federal Government of Germany",
         K.OFFICIAL_PAGE,
     ),
+    # Alternative German government sources (less likely to be blocked by WAF)
+    (
+        "DE",
+        "EU Blue Card (Bundesregierung)",
+        "https://www.bundesregierung.de/breg-en/service/law/eu-blue-card-2228498",
+        "Bundesregierung (Federal Government of Germany)",
+        K.OFFICIAL_PAGE,
+    ),
+    (
+        "DE",
+        "EU Blue Card (Auswärtiges Amt)",
+        "https://www.auswaertiges-amt.de/en/visa-service/blue-card-eu/252628",
+        "Auswärtiges Amt (Federal Foreign Office)",
+        K.OFFICIAL_PAGE,
+    ),
+    (
+        "DE",
+        "Opportunity Card (Bundesregierung)",
+        "https://www.bundesregierung.de/breg-en/service/law/opportunity-card-2256498",
+        "Bundesregierung (Federal Government of Germany)",
+        K.OFFICIAL_PAGE,
+    ),
+    (
+        "DE",
+        "Opportunity Card (Auswärtiges Amt)",
+        "https://www.auswaertiges-amt.de/en/visa-service/opportunity-card/2526330",
+        "Auswärtiges Amt (Federal Foreign Office)",
+        K.OFFICIAL_PAGE,
+    ),
+    (
+        "DE",
+        "Residence permits for skilled workers (BAMF)",
+        "https://www.bamf.de/EN/Service/ServiceCenter/Glossary/glossary-skilled-workers-node.html",
+        "BAMF (Federal Office for Migration and Refugees)",
+        K.OFFICIAL_PAGE,
+    ),
+    (
+        "DE",
+        "Recognition of foreign qualifications (BQ Portal)",
+        "https://www.bq-portal.de/en/",
+        "BQ-Portal (Federal Government of Germany)",
+        K.OFFICIAL_PAGE,
+    ),
     # Canada
     (
         "CA",

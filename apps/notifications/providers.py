@@ -38,8 +38,17 @@ def _config(channel: str) -> ChannelConfig:
 
 
 # ---------------------------------------------------------------------------
-# Email
+# Email (Zeptomail)
 # ---------------------------------------------------------------------------
+
+
+def _zeptomail_config():
+    """Get Zeptomail configuration from settings."""
+    api_key = getattr(settings, "ZEPTOMAIL_API_KEY", None)
+    api_url = getattr(settings, "ZEPTOMAIL_API_URL", "https://cpaas.zoho.com/v1.1/email")
+    if not api_key:
+        raise ChannelNotConfigured("Zeptomail API key not configured.")
+    return {"api_key": api_key, "api_url": api_url}
 
 
 def send_email(notification) -> None:
@@ -51,13 +60,83 @@ def send_email(notification) -> None:
     if notification.action_url:
         body = f"{body}\n\n{notification.action_url}"
 
-    message = EmailMultiAlternatives(
-        subject=notification.subject or "Nasuru",
-        body=body,
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        to=[recipient.email],
-    )
-    message.send(fail_silently=False)
+    # Zeptomail is the production transport. When it isn't configured (local
+    # dev, CI, tests) fall back to Django's EMAIL_BACKEND so notifications
+    # still send — the console backend in dev — rather than failing every one.
+    try:
+        config = _zeptomail_config()
+    except ChannelNotConfigured:
+        message = EmailMultiAlternatives(
+            subject=notification.subject or "Nasuru",
+            body=body,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[recipient.email],
+        )
+        message.send(fail_silently=False)
+        return
+
+    # Parse from_email (can be "Name <email@domain.com>" or just "email@domain.com")
+    from_email = settings.DEFAULT_FROM_EMAIL
+    from_name = "Nasuru"
+    from_address = "no-reply@nasuru.com"
+    if "<" in from_email and ">" in from_email:
+        parts = from_email.split("<")
+        from_name = parts[0].strip()
+        from_address = parts[1].rstrip(">").strip()
+    else:
+        from_address = from_email
+
+    body_text = body
+    body_html = body.replace("\n", "<br>")  # Simple conversion
+
+    payload = {
+        "from": {
+            "address": from_address,
+            "name": from_name,
+        },
+        "to": [
+            {
+                "email_address": {
+                    "address": recipient.email,
+                    "name": recipient.get_full_name() or recipient.email.split("@")[0],
+                }
+            }
+        ],
+        "subject": notification.subject or "Nasuru",
+        "textbody": body_text,
+        "htmlbody": body_html,
+    }
+
+    headers = {
+        "Authorization": config["api_key"],
+        "Content-Type": "application/json",
+    }
+
+    try:
+        response = requests.post(
+            config["api_url"],
+            headers=headers,
+            json=payload,
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        logger.exception("Zeptomail request failed: %s", exc)
+        raise ChannelNotConfigured(f"Zeptomail request failed: {exc}") from exc
+
+    if response.status_code == 400:
+        # Bad request - invalid email, missing fields, etc.
+        raise ChannelNotConfigured(f"Zeptomail rejected the message: {response.text[:300]}")
+    elif response.status_code == 401:
+        # Invalid API key
+        raise ChannelNotConfigured("Zeptomail authentication failed (invalid API key).")
+    elif response.status_code == 429:
+        # Rate limited - transient error, will be retried
+        raise Exception(f"Zeptomail rate limited: {response.text[:300]}")
+    elif response.status_code >= 500:
+        # Server error - transient
+        raise Exception(f"Zeptomail server error: {response.status_code}")
+
+    response.raise_for_status()
 
 
 # ---------------------------------------------------------------------------

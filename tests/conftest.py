@@ -30,6 +30,20 @@ def fast_password_hashing(settings):
 
 
 @pytest.fixture(autouse=True)
+def email_off_the_network(settings):
+    """Keep email on Django's test backend, never Zeptomail.
+
+    ``send_email`` calls Zeptomail's HTTP API whenever ``ZEPTOMAIL_API_KEY`` is
+    set, and a developer's ``.env`` has one. Clearing it in tests makes the
+    provider fall back to Django's backend (locmem under the test runner), which
+    ``mail.outbox`` captures — the same reason the LLM backend is forced to
+    ``fake``. Without this, every email-delivery test would try a real network
+    call and see an empty outbox.
+    """
+    settings.ZEPTOMAIL_API_KEY = ""
+
+
+@pytest.fixture(autouse=True)
 def isolated_cache(settings):
     """Give each test its own throttle counters.
 
