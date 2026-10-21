@@ -4,11 +4,25 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from .models import FEATURES, METERS, Plan
+from .models import FEATURES, METERS, BillingPeriod, Plan
+
+
+def _price_field() -> serializers.DecimalField:
+    """A read-only derived price (whole-naira decimals, from Plan properties)."""
+    return serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
 
 
 class PlanSerializer(serializers.ModelSerializer):
+    """The pricing page's view of a tier: the weekly base and the derived
+    monthly/yearly prices, each with the full (pre-discount) figure so the page
+    can show what you save."""
+
     purchasable = serializers.BooleanField(source="is_purchasable", read_only=True)
+    weekly_price = _price_field()
+    monthly_price = _price_field()
+    monthly_full_price = _price_field()
+    yearly_price = _price_field()
+    yearly_full_price = _price_field()
 
     class Meta:
         model = Plan
@@ -16,10 +30,16 @@ class PlanSerializer(serializers.ModelSerializer):
             "code",
             "name",
             "tagline",
-            "price_amount",
             "currency",
             "period",
-            "duration_days",
+            "weekly_price",
+            "weeks_per_month",
+            "monthly_price",
+            "monthly_full_price",
+            "monthly_discount_percent",
+            "yearly_price",
+            "yearly_full_price",
+            "yearly_discount_percent",
             "auto_renew",
             "limits",
             "features",
@@ -28,6 +48,12 @@ class PlanSerializer(serializers.ModelSerializer):
 
 
 class StaffPlanSerializer(serializers.ModelSerializer):
+    """Everything an admin sets: the weekly price and the two discounts drive
+    the whole ladder, so the derived prices are returned read-only alongside."""
+
+    monthly_price = _price_field()
+    yearly_price = _price_field()
+
     class Meta:
         model = Plan
         fields = (
@@ -35,11 +61,14 @@ class StaffPlanSerializer(serializers.ModelSerializer):
             "code",
             "name",
             "tagline",
-            "price_amount",
             "currency",
             "period",
-            "duration_days",
-            "auto_renew",
+            "weekly_price",
+            "weeks_per_month",
+            "monthly_discount_percent",
+            "yearly_discount_percent",
+            "monthly_price",
+            "yearly_price",
             "limits",
             "features",
             "is_active",
@@ -49,6 +78,7 @@ class StaffPlanSerializer(serializers.ModelSerializer):
 
 class CheckoutSerializer(serializers.Serializer):
     plan = serializers.SlugField()
+    billing_period = serializers.ChoiceField(choices=BillingPeriod.choices, default=BillingPeriod.MONTH)
     gateway = serializers.CharField(required=False, allow_blank=True)
 
 

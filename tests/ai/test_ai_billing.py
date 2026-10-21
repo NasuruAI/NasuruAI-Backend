@@ -22,10 +22,14 @@ BASE = "/api/ai/v1"
 @pytest.fixture
 def plans(db):
     call_command("seed_plans")
-    # Test prices only: real prices are set by staff, never committed.
-    Plan.objects.filter(code="plus").update(price_amount=Decimal("1000.00"))
-    Plan.objects.filter(code="pro").update(price_amount=Decimal("2000.00"))
-    Plan.objects.filter(code="sprint").update(price_amount=Decimal("5000.00"))
+    # Deterministic test prices: weekly × 4 weeks, no discount, so a month is a
+    # round number (plus 1000, pro 2000) and the existing monthly assertions hold.
+    Plan.objects.filter(code="plus").update(
+        weekly_price=Decimal("250.00"), monthly_discount_percent=0, yearly_discount_percent=0
+    )
+    Plan.objects.filter(code="pro").update(
+        weekly_price=Decimal("500.00"), monthly_discount_percent=0, yearly_discount_percent=0
+    )
 
 
 @pytest.fixture
@@ -65,18 +69,21 @@ def buy(candidate, code):
 # --- Plans ---------------------------------------------------------------------------------
 
 
-def test_seeding_never_sets_prices(db):
+def test_seeding_sets_sample_prices_once_and_keeps_admin_edits(db):
     call_command("seed_plans")
-    assert not Plan.objects.exclude(code="free").filter(price_amount__isnull=False).exists()
-    assert not any(plan.is_purchasable for plan in Plan.objects.all())
-    call_command("seed_plans")  # idempotent, and keeps prices staff have set
-    Plan.objects.filter(code="plus").update(price_amount=Decimal("1.00"))
+    # Sample weekly prices are seeded for the paid tiers, so they're buyable.
+    plus = Plan.objects.get(code="plus")
+    assert plus.weekly_price is not None and plus.is_purchasable
+    assert Plan.objects.get(code="free").is_purchasable is False
+    # Re-running never clobbers a price an admin has changed.
+    Plan.objects.filter(code="plus").update(weekly_price=Decimal("999.00"))
     call_command("seed_plans")
-    assert Plan.objects.get(code="plus").price_amount == Decimal("1.00")
+    assert Plan.objects.get(code="plus").weekly_price == Decimal("999.00")
 
 
 def test_an_unpriced_plan_cannot_be_bought(candidate, gateway, db):
     call_command("seed_plans")
+    Plan.objects.filter(code="plus").update(weekly_price=None)  # admin pulled it from sale
     with pytest.raises(services.NotForSale):
         services.start_checkout(candidate, "plus")
     with pytest.raises(services.NotForSale):
@@ -146,11 +153,21 @@ def test_upgrading_credits_the_unused_days_of_the_old_plan(candidate, plans, gat
     assert Subscription.objects.filter(candidate=candidate, status="ended").count() == 1
 
 
-def test_a_pass_never_renews(candidate, plans, gateway):
-    buy(candidate, "sprint")
+def test_a_yearly_purchase_lasts_a_year(candidate, plans, gateway):
+    order, _ = services.start_checkout(candidate, "pro", billing_period="year")
+    # A year of Pro is twelve discounted months (here, no discount): 2000 × 12.
+    assert order.payment.amount == Decimal("24000.00")
+    pay(order.payment)
     subscription = Subscription.objects.get(candidate=candidate)
-    assert subscription.auto_renew is False
-    assert timedelta(days=89) < subscription.ends_at - subscription.starts_at <= timedelta(days=90)
+    assert timedelta(days=364) < subscription.ends_at - subscription.starts_at <= timedelta(days=365)
+
+
+def test_a_weekly_purchase_charges_the_weekly_price(candidate, plans, gateway):
+    order, _ = services.start_checkout(candidate, "plus", billing_period="week")
+    assert order.payment.amount == Decimal("250.00")
+    pay(order.payment)
+    subscription = Subscription.objects.get(candidate=candidate)
+    assert timedelta(days=6) < subscription.ends_at - subscription.starts_at <= timedelta(days=7)
 
 
 def test_cancelling_keeps_access_to_the_end_of_the_paid_period(candidate, plans, gateway):
@@ -231,8 +248,10 @@ def test_features_are_checked(candidate, plans, gateway):
 
 def test_the_pricing_page_reads_the_plan_rows(plans):
     rows = {plan["code"]: plan for plan in APIClient().get(f"{BASE}/plans/").json()}
-    assert rows["plus"]["price_amount"] == "1000.00"
-    assert rows["sprint"]["auto_renew"] is False
+    # The weekly base and the derived monthly price both come through.
+    assert rows["plus"]["weekly_price"] == "250.00"
+    assert rows["plus"]["monthly_price"] == "1000.00"
+    assert rows["pro"]["yearly_price"] == "24000.00"
     assert rows["free"]["purchasable"] is False
 
 
@@ -265,8 +284,12 @@ def test_prices_are_managed_by_whoever_holds_the_gateway_keys(ai_client, make_st
     plus = Plan.objects.get(code="plus")
     assert (
         finance.patch(
-            f"{BASE}/staff/plans/{plus.pk}/", {"price_amount": "1500.00"}, format="json"
+            f"{BASE}/staff/plans/{plus.pk}/",
+            {"weekly_price": "1500.00", "monthly_discount_percent": "10"},
+            format="json",
         ).status_code
         == 200
     )
-    assert Plan.objects.get(code="plus").price_amount == Decimal("1500.00")
+    plus.refresh_from_db()
+    assert plus.weekly_price == Decimal("1500.00")
+    assert plus.monthly_price == Decimal("5400.00")  # 1500 × 4 − 10%

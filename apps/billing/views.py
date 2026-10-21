@@ -52,6 +52,7 @@ class CheckoutView(APIView):
             order, url = services.start_checkout(
                 candidate,
                 body.validated_data["plan"],
+                billing_period=body.validated_data["billing_period"],
                 gateway=body.validated_data.get("gateway") or None,
                 # Server-chosen: never a client-supplied redirect target.
                 callback_url=f"{settings.FRONTEND_BASE_URL}/ai/billing/callback",

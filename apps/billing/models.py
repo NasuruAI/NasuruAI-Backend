@@ -12,6 +12,8 @@ Three rules carried over from the agency's payments engine:
   can overspend (docs/nasuru-ai/job-queue.md §6).
 """
 
+from decimal import ROUND_HALF_UP, Decimal
+
 from django.db import models
 from django.db.models import Q
 
@@ -20,6 +22,24 @@ from apps.core.models import BaseModel
 #: Metered actions. ``None`` in a plan's limits means unlimited.
 METERS = ("answer_pack", "cv", "coaching_session")
 FEATURES = ("extension", "email_tracking", "priority_alerts")
+
+
+class BillingPeriod(models.TextChoices):
+    """How long one purchase of a paid tier lasts. The weekly price is the
+    base an admin sets; the month and year are derived from it (Plan)."""
+
+    WEEK = "week", "Weekly"
+    MONTH = "month", "Monthly"
+    YEAR = "year", "Yearly"
+
+
+#: Days granted per billing period. A month is 30 days, a year 365 — the
+#: durations the subscription runs for, not the pricing multiples.
+PERIOD_DAYS: dict[str, int] = {
+    BillingPeriod.WEEK: 7,
+    BillingPeriod.MONTH: 30,
+    BillingPeriod.YEAR: 365,
+}
 
 
 class Plan(BaseModel):
@@ -36,7 +56,33 @@ class Plan(BaseModel):
         decimal_places=2,
         null=True,
         blank=True,
-        help_text="What the gateway charges and every page shows. Blank: not for sale.",
+        help_text="Legacy single price. New tiers price from weekly_price below; leave blank.",
+    )
+    # Admin-set pricing (M0-5). A tier's weekly price is the base; the monthly
+    # and yearly prices are derived from it with the discounts below, so an
+    # admin changes one number and the whole ladder moves. All editable in
+    # admin and at /staff/plans/.
+    weekly_price = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Base weekly price. Monthly and yearly are derived from this. Blank: not for sale.",
+    )
+    weeks_per_month = models.PositiveSmallIntegerField(
+        default=4, help_text="Weekly prices in an undiscounted month (usually 4)."
+    )
+    monthly_discount_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Percent off (weekly × weeks_per_month) for a monthly plan.",
+    )
+    yearly_discount_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Percent off (monthly × 12) for a yearly plan.",
     )
     currency = models.CharField(max_length=3, default="NGN")
     period = models.CharField(max_length=8, choices=Period.choices)
@@ -56,7 +102,11 @@ class Plan(BaseModel):
         constraints = [
             models.CheckConstraint(
                 condition=Q(price_amount__isnull=True) | Q(price_amount__gt=0), name="plan_price_positive"
-            )
+            ),
+            models.CheckConstraint(
+                condition=Q(weekly_price__isnull=True) | Q(weekly_price__gt=0),
+                name="plan_weekly_price_positive",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -64,7 +114,51 @@ class Plan(BaseModel):
 
     @property
     def is_purchasable(self) -> bool:
-        return self.is_active and self.period != self.Period.FREE and self.price_amount is not None
+        return self.is_active and self.period != self.Period.FREE and self.weekly_price is not None
+
+    @staticmethod
+    def _naira(amount: Decimal) -> Decimal:
+        """Round to a whole naira — prices on the page are never kobo."""
+        return amount.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+    @property
+    def monthly_full_price(self) -> Decimal | None:
+        """What a month costs at the straight weekly multiple, before discount."""
+        if self.weekly_price is None:
+            return None
+        return self._naira(self.weekly_price * self.weeks_per_month)
+
+    @property
+    def monthly_price(self) -> Decimal | None:
+        full = self.monthly_full_price
+        if full is None:
+            return None
+        return self._naira(full * (Decimal("1") - self.monthly_discount_percent / Decimal("100")))
+
+    @property
+    def yearly_full_price(self) -> Decimal | None:
+        """What a year costs at twelve discounted months, before the yearly discount."""
+        monthly = self.monthly_price
+        if monthly is None:
+            return None
+        return self._naira(monthly * 12)
+
+    @property
+    def yearly_price(self) -> Decimal | None:
+        full = self.yearly_full_price
+        if full is None:
+            return None
+        return self._naira(full * (Decimal("1") - self.yearly_discount_percent / Decimal("100")))
+
+    def price_for(self, period: str) -> Decimal | None:
+        """The charge for one purchase of ``period`` (BillingPeriod)."""
+        if period == BillingPeriod.WEEK:
+            return self.weekly_price
+        if period == BillingPeriod.MONTH:
+            return self.monthly_price
+        if period == BillingPeriod.YEAR:
+            return self.yearly_price
+        return None
 
     def limit(self, meter: str):
         """The monthly limit for ``meter``: an int, or None for unlimited."""
@@ -84,6 +178,9 @@ class SubscriptionOrder(BaseModel):
     plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name="+")
     payment = models.OneToOneField(
         "payments.Payment", on_delete=models.PROTECT, related_name="subscription_order"
+    )
+    billing_period = models.CharField(
+        max_length=8, choices=BillingPeriod.choices, default=BillingPeriod.MONTH
     )
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
     fulfilled_at = models.DateTimeField(null=True, blank=True)

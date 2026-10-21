@@ -11,7 +11,17 @@ from django.utils import timezone
 
 from apps.core import audit
 
-from .models import FEATURES, METERS, Plan, Subscription, SubscriptionOrder, UsageCounter, UsageLedger
+from .models import (
+    FEATURES,
+    METERS,
+    PERIOD_DAYS,
+    BillingPeriod,
+    Plan,
+    Subscription,
+    SubscriptionOrder,
+    UsageCounter,
+    UsageLedger,
+)
 
 FREE_PLAN = "free"
 
@@ -178,14 +188,16 @@ def start_checkout(
     candidate,
     plan_code: str,
     *,
+    billing_period: str = BillingPeriod.MONTH,
     gateway: str | None = None,
     callback_url: str | None = None,
     ip_address: str | None = None,
 ) -> tuple[SubscriptionOrder, str]:
     """Start a payment through the agency's payments engine.
 
-    The amount comes from the plan row, server-side, never from the client.
-    Nothing is granted here; the payment's confirmed success does that.
+    The amount comes from the plan row for the chosen period, server-side,
+    never from the client. Nothing is granted here; the payment's confirmed
+    success does that.
     """
     from apps.payments.models import Payment
     from apps.payments.services import initiate_payment
@@ -193,18 +205,24 @@ def start_checkout(
     plan = Plan.objects.filter(code=plan_code, is_active=True).first()
     if plan is None or not plan.is_purchasable:
         raise NotForSale("That plan isn't for sale right now.")
+    if billing_period not in BillingPeriod.values:
+        raise NotForSale("That billing period isn't available.")
+    amount = plan.price_for(billing_period)
+    if amount is None:
+        raise NotForSale("That billing period isn't priced yet.")
     student = candidate.user.student_profile
     payment, url = initiate_payment(
         student=student,
         purpose=Payment.Purpose.SUBSCRIPTION,
-        amount=plan.price_amount,
+        amount=amount,
         currency=plan.currency,
         gateway=gateway,
         callback_url=callback_url,
         ip_address=ip_address,
     )
     order, _ = SubscriptionOrder.objects.update_or_create(
-        payment=payment, defaults={"candidate": candidate, "plan": plan}
+        payment=payment,
+        defaults={"candidate": candidate, "plan": plan, "billing_period": billing_period},
     )
     return order, url
 
@@ -226,7 +244,7 @@ def fulfil(payment) -> Subscription | None:
     if order is None or order.status == SubscriptionOrder.Status.FULFILLED:
         return None
     plan, candidate, now = order.plan, order.candidate, timezone.now()
-    length = timedelta(days=plan.duration_days)
+    length = timedelta(days=PERIOD_DAYS.get(order.billing_period, plan.duration_days))
 
     current = (
         Subscription.objects.select_for_update()
@@ -242,9 +260,15 @@ def fulfil(payment) -> Subscription | None:
     else:
         credit = timedelta(0)
         if current is not None:
-            if current.ends_at > now and current.plan.price_amount and plan.price_amount:
+            # Credit the unused time of the old plan against the new one, valued
+            # by what was actually charged for each (the orders' payments), so an
+            # upgrade never wastes what the candidate already paid.
+            old_order = current.last_order
+            old_amount = old_order.payment.amount if old_order else None
+            new_amount = order.payment.amount
+            if current.ends_at > now and old_amount and new_amount:
                 remaining = current.ends_at - now
-                credit = remaining * float(Decimal(current.plan.price_amount) / Decimal(plan.price_amount))
+                credit = remaining * float(Decimal(old_amount) / Decimal(new_amount))
             current.status = Subscription.Status.ENDED
             # End it now (or when it already ended), but never at or before its
             # start: the table forbids a zero-length subscription.
