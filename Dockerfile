@@ -50,11 +50,17 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # Chromium for the WAF-bypass source fetcher (apps/sources/playwright_fetch.py):
 # the browser queue renders JS-heavy government sites that block plain HTTP.
-# Installed to PLAYWRIGHT_BROWSERS_PATH (a shared path, not a user home) and
-# made world-readable so the non-root runtime user can launch it. --with-deps
-# pulls the OS libraries the browser needs; its apt lists are then dropped.
-RUN playwright install --with-deps chromium \
-    && rm -rf /var/lib/apt/lists/* \
+# The browser's OS libraries are installed explicitly (Playwright's own
+# `--with-deps` references Ubuntu/old-Debian font packages that don't exist on
+# this Debian 13 base), then the browser binary goes to PLAYWRIGHT_BROWSERS_PATH
+# — a shared path, made world-readable so the non-root runtime user can launch it.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
+        libdrm2 libxkbcommon0 libatspi2.0-0 libxcomposite1 libxdamage1 \
+        libxfixes3 libxrandr2 libgbm1 libxcb1 libpango-1.0-0 libcairo2 \
+        libasound2 fonts-liberation fonts-unifont \
+    && playwright install chromium \
+    && apt-get clean && rm -rf /var/lib/apt/lists/* \
     && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
 
 COPY . .
