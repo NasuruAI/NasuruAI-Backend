@@ -376,6 +376,7 @@ urlpatterns = [
     path("guide/job-offer/", job_views.JobOfferGuideView.as_view(), name="guide-job-offer"),
     path("scams/", job_views.PublicScamListView.as_view(), name="scams"),
     path("routes/", rule_views.RouteListView.as_view(), name="routes"),
+    path("changes/", rule_views.PublicChangelogView.as_view(), name="changes"),
     path("routes/<slug:route_code>/", rule_views.RouteDetailView.as_view(), name="route"),
     path("staff/rule-variables/", rule_views.StaffVariablesView.as_view(), name="staff-rule-variables"),
     path("occupations/search/", candidate_views.OccupationSearchView.as_view(), name="occupation-search"),

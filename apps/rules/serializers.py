@@ -93,6 +93,27 @@ class PublicRuleSerializer(RuleProvenanceMixin, serializers.ModelSerializer):
         )
 
 
+class PublicChangeSerializer(RuleProvenanceMixin, serializers.ModelSerializer):
+    """One published rule change for the public changelog (web.md §2 /changes)."""
+
+    route = RouteSummarySerializer(read_only=True)
+
+    class Meta:
+        model = RuleVersion
+        fields: tuple[str, ...] = (
+            "route",
+            "key",
+            "description",
+            "value",
+            "unit",
+            "effective_from",
+            "verified_at",
+            "source_name",
+            "source_url",
+            "is_stale",
+        )
+
+
 class PublicGateSerializer(RuleProvenanceMixin, serializers.ModelSerializer):
     class Meta:
         model = NationalityGate

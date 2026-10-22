@@ -28,6 +28,7 @@ from .serializers import (
     PointsOverridesSerializer,
     PointsResultSerializer,
     PointsToolSerializer,
+    PublicChangeSerializer,
     RejectSerializer,
     RouteDetailSerializer,
     RouteSummarySerializer,
@@ -150,6 +151,24 @@ class RouteListView(APIView):
         if country := (request.query_params.get("country") or "").upper():
             routes = routes.filter(country=country)
         return Response(RouteSummarySerializer(routes, many=True).data)
+
+
+class PublicChangelogView(APIView):
+    """The public changelog (web.md §2 /changes): recently published rule
+    changes, newest first, each with its source. Not personalised."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_classes = [AnonRateThrottle]
+
+    @extend_schema(responses=PublicChangeSerializer(many=True))
+    def get(self, request):
+        versions = (
+            RuleVersion.objects.filter(status=RuleVersion.Status.PUBLISHED)
+            .select_related("route", "source")
+            .order_by("-effective_from", "-approved_at")[:50]
+        )
+        return Response(PublicChangeSerializer(versions, many=True).data)
 
 
 class RouteDetailView(APIView):
