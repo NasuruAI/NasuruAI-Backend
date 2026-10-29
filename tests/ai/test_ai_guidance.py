@@ -83,6 +83,7 @@ def test_an_answer_carries_quotes_that_are_really_on_the_page(ai_client, route, 
             ],
         },
     )
+    fake_llm.script(ask.GROUNDING_PURPOSE, {"unsupported": []})
     started = ask_api(ai_client)
     assert started.status_code == 202 and started.data["disclaimer"]
     settle()
@@ -116,6 +117,30 @@ def test_a_quote_not_on_the_page_never_reaches_the_candidate(ai_client, route, f
     assert len(fake_llm.calls(ask.PURPOSE)) == 2  # one retry with the problem, then refused
 
 
+def test_a_real_but_unrelated_quote_does_not_validate_a_claim(ai_client, route, fake_llm):
+    source = route.guide_source
+    unsupported = {
+        "answerable": True,
+        "claims": [
+            claim(
+                "The visa application costs £500.",
+                "You must have a job offer from an approved UK employer before you apply.",
+                source,
+            )
+        ],
+    }
+    fake_llm.script(ask.PURPOSE, unsupported, unsupported)
+    fake_llm.script(ask.GROUNDING_PURPOSE, {"unsupported": [0]}, {"unsupported": [0]})
+
+    started = ask_api(ai_client, "How much does the application cost?")
+    settle()
+    data = ai_client.get(f"{BASE}/guide/answers/{started.data['id']}/").data
+
+    assert (data["status"], data["answer"], data["citations"]) == ("not_in_sources", "", [])
+    assert len(fake_llm.calls(ask.PURPOSE)) == 2
+    assert len(fake_llm.calls(ask.GROUNDING_PURPOSE)) == 2
+
+
 def test_only_the_verified_sentences_are_kept_and_the_answer_says_so(ai_client, route, fake_llm):
     source = route.guide_source
     mixed = {
@@ -130,6 +155,9 @@ def test_only_the_verified_sentences_are_kept_and_the_answer_says_so(ai_client, 
         ],
     }
     fake_llm.script(ask.PURPOSE, mixed, mixed)
+    # verify() drops claim 1 (its quote isn't on the page), so the judge only
+    # ever sees the one surviving, supported claim — nothing unsupported.
+    fake_llm.script(ask.GROUNDING_PURPOSE, {"unsupported": []}, {"unsupported": []})
     started = ask_api(ai_client, "What do I need before applying?")
     settle()
     data = ai_client.get(f"{BASE}/guide/answers/{started.data['id']}/").data
@@ -145,6 +173,7 @@ def test_the_same_question_is_answered_once_until_the_page_changes(ai_client, ro
         ],
     }
     fake_llm.script(ask.PURPOSE, good, good)
+    fake_llm.script(ask.GROUNDING_PURPOSE, {"unsupported": []}, {"unsupported": []})
     first = ask_api(ai_client, "When can I apply?")
     settle()
     again = ask_api(ai_client, "when CAN i apply")
