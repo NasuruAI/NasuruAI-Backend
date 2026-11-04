@@ -226,6 +226,42 @@ class TestTheManagementCommand:
         assert not PaymentGatewayConfig.objects.filter(gateway=Gateway.MOCK, is_active=True).exists()
 
 
+class TestMockGatewayConfigValidation:
+    def test_mock_gateway_can_be_enabled_without_provider_credentials(self, mock_mode):
+        from apps.payments.serializers import PaymentGatewayConfigSerializer
+
+        serializer = PaymentGatewayConfigSerializer(
+            data={
+                "gateway": Gateway.MOCK,
+                "currency": "NGN",
+                "is_active": True,
+                "is_test_mode": True,
+            }
+        )
+        serializer.validators = []
+
+        assert serializer.is_valid(), serializer.errors
+
+    def test_mock_gateway_cannot_be_enabled_outside_development(self, settings):
+        from apps.payments.serializers import PaymentGatewayConfigSerializer
+
+        settings.DEBUG = False
+        settings.ENVIRONMENT = "production"
+        settings.PAYMENTS_MOCK_MODE = False
+        serializer = PaymentGatewayConfigSerializer(
+            data={
+                "gateway": Gateway.MOCK,
+                "currency": "NGN",
+                "is_active": True,
+                "is_test_mode": True,
+            }
+        )
+        serializer.validators = []
+
+        assert not serializer.is_valid()
+        assert "is_active" in serializer.errors
+
+
 @pytest.mark.django_db
 class TestTheApiAcceptsEveryRegisteredGateway:
     """Guards a real 400 this project shipped.

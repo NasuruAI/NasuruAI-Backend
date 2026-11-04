@@ -19,6 +19,7 @@ import requests
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 
+from .email_templates import render_email_html, render_email_text
 from .models import Channel, ChannelConfig, TelegramLink
 
 logger = logging.getLogger(__name__)
@@ -56,9 +57,8 @@ def send_email(notification) -> None:
     if not recipient.email:
         raise ChannelNotConfigured("This account has no email address.")
 
-    body = notification.body
-    if notification.action_url:
-        body = f"{body}\n\n{notification.action_url}"
+    body = render_email_text(notification)
+    html_body = render_email_html(notification)
 
     # Zeptomail is the production transport. When it isn't configured (local
     # dev, CI, tests) fall back to Django's EMAIL_BACKEND so notifications
@@ -72,6 +72,7 @@ def send_email(notification) -> None:
             from_email=settings.DEFAULT_FROM_EMAIL,
             to=[recipient.email],
         )
+        message.attach_alternative(html_body, "text/html")
         message.send(fail_silently=False)
         return
 
@@ -85,9 +86,6 @@ def send_email(notification) -> None:
         from_address = parts[1].rstrip(">").strip()
     else:
         from_address = from_email
-
-    body_text = body
-    body_html = body.replace("\n", "<br>")  # Simple conversion
 
     payload = {
         "from": {
@@ -103,8 +101,8 @@ def send_email(notification) -> None:
             }
         ],
         "subject": notification.subject or "Nasuru",
-        "textbody": body_text,
-        "htmlbody": body_html,
+        "textbody": body,
+        "htmlbody": html_body,
     }
 
     headers = {

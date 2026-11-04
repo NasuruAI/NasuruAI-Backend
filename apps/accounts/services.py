@@ -65,7 +65,7 @@ def send_verification_email(user: User) -> None:
         channel=NotificationTemplate.Channel.EMAIL,
         template_key="verify_email",
         subject="Confirm your email address",
-        body=f"Welcome to Nasuru. Confirm your email address to continue:\n\n{url}\n\nThis link expires in 3 days.",
+        body="Welcome to Nasuru. Confirm your email address to continue. This link expires in 3 days.",
         action_url=url,
     )
 
@@ -82,7 +82,8 @@ def send_password_reset(user: User) -> None:
         channel=NotificationTemplate.Channel.EMAIL,
         template_key="password_reset",
         subject="Reset your password",
-        body=f"Use this link to set a new password:\n\n{url}\n\nIt expires in 2 hours. If you didn't ask for this, ignore this email.",
+        body="Use the button below to set a new password. This link expires in 2 hours. "
+        "If you did not ask for this, you can ignore this email.",
         action_url=url,
     )
 

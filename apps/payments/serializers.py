@@ -48,9 +48,26 @@ class PaymentGatewayConfigSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         merged = {**({} if self.instance is None else self.instance.__dict__), **attrs}
-        if merged.get("is_active") and not merged.get("secret_key"):
+        if not merged.get("is_active"):
+            return attrs
+        if merged.get("gateway") == Gateway.MOCK:
+            from .gateways.mock import is_enabled
+
+            if not is_enabled():
+                raise serializers.ValidationError(
+                    {
+                        "is_active": [
+                            (
+                                "Mock payments can only be enabled in an explicitly configured "
+                                "development environment."
+                            )
+                        ]
+                    }
+                )
+            return attrs
+        if not merged.get("secret_key"):
             raise serializers.ValidationError({"secret_key": ["An active gateway needs a secret key."]})
-        if merged.get("is_active") and merged.get("gateway") != "manual" and not merged.get("webhook_secret"):
+        if merged.get("gateway") != "manual" and not merged.get("webhook_secret"):
             raise serializers.ValidationError(
                 {"webhook_secret": ["An active gateway needs a webhook secret — webhooks confirm payments."]}
             )

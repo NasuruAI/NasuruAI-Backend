@@ -74,9 +74,22 @@ class PaymentGatewayConfig(BaseModel):
         return f"{self.get_gateway_display()} ({self.currency}, {mode})"
 
     def clean(self):
-        if self.is_active and not self.secret_key:
+        if not self.is_active:
+            return
+        if self.gateway == Gateway.MOCK:
+            from .gateways.mock import is_enabled
+
+            if not is_enabled():
+                raise ValidationError(
+                    {
+                        "is_active": "Mock payments can only be enabled in an explicitly configured "
+                        "development environment."
+                    }
+                )
+            return
+        if not self.secret_key:
             raise ValidationError({"secret_key": "An active gateway needs a secret key."})
-        if self.is_active and self.gateway != Gateway.MANUAL and not self.webhook_secret:
+        if self.gateway != Gateway.MANUAL and not self.webhook_secret:
             raise ValidationError(
                 {
                     "webhook_secret": "An active gateway needs a webhook secret — webhooks are how "
