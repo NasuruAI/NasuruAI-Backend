@@ -4,6 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
+from apps.core.errors import ApiErrors
 from apps.referrals.services import get_or_create_code_for, record_signup, resolve_code
 
 from .consent import CURRENT_PRIVACY_VERSION, CURRENT_TERMS_VERSION
@@ -151,9 +152,9 @@ class LoginSerializer(serializers.Serializer):
             from apps.core import audit
 
             audit.record("login_failed", target_label=attrs["email"][:255])
-            raise serializers.ValidationError("Incorrect email or password.")
+            raise ApiErrors.invalid_credentials()
         if not user.is_active:
-            raise serializers.ValidationError("This account has been deactivated.")
+            raise ApiErrors.invalid_credentials()
         attrs["user"] = user
         return attrs
 

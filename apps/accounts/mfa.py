@@ -35,6 +35,7 @@ from django_otp.plugins.otp_static.models import StaticDevice, StaticToken
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from apps.core import audit
+from apps.core.errors import ApiErrors
 
 TOTP_DEVICE_NAME = "authenticator"
 RECOVERY_DEVICE_NAME = "recovery-codes"
@@ -74,7 +75,7 @@ def begin_enrolment(user) -> dict:
     TOTPDevice.objects.filter(user=user, name=TOTP_DEVICE_NAME, confirmed=False).delete()
 
     if has_mfa(user):
-        raise ValueError("Two-factor authentication is already switched on for this account.")
+        raise ApiErrors.mfa_already_enabled()
 
     device = TOTPDevice.objects.create(user=user, name=TOTP_DEVICE_NAME, confirmed=False)
     issuer = getattr(settings, "MFA_ISSUER_NAME", "Nasuru")
@@ -97,10 +98,10 @@ def confirm_enrolment(user, code: str) -> list[str]:
     """Verify the first code, switch MFA on, and mint recovery codes."""
     device = totp_device(user, confirmed=False)
     if device is None:
-        raise ValueError("Start setting up two-factor authentication first.")
+        raise ApiErrors.mfa_setup_required()
 
     if not device.verify_token(_clean(code)):
-        raise ValueError("That code is not right. Check your authenticator app and try again.")
+        raise ApiErrors.mfa_code_invalid()
 
     device.confirmed = True
     device.save(update_fields=["confirmed"])

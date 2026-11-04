@@ -95,6 +95,21 @@ class TestEnrolment:
 
 @pytest.mark.django_db
 class TestLogin:
+    def test_invalid_credentials_return_a_named_error(self, api, student, no_throttling):
+        api.force_authenticate(user=None)
+
+        response = api.post(
+            "/api/auth/login/",
+            {"email": student.user.email, "password": "wrong-password"},
+            format="json",
+        )
+
+        assert response.status_code == 401
+        assert response.json() == {
+            "detail": "Invalid email or password.",
+            "code": "invalid_credentials",
+        }
+
     def test_password_alone_stops_at_mfa_required(self, api, student, no_throttling):
         enrol(api, student.user)
         api.force_authenticate(user=None)
@@ -151,7 +166,8 @@ class TestLogin:
             format="json",
         )
 
-        assert response.status_code == 400
+        assert response.status_code == 401
+        assert response.json()["code"] == "invalid_credentials"
         assert "mfa" not in response.content.decode().lower()
 
     def test_a_code_cannot_be_replayed(self, api, student, no_throttling):

@@ -16,6 +16,7 @@ or code with a test, so it cannot silently regress.
 | 6 | Server-side request forgery (SSRF) | ✅ | `apps/core/netguard.py`: staff-entered source URLs are fetched only over http(s), only to public addresses, with every redirect re-checked and the body size capped. Tested |
 | 7 | Admin at a guessable path | ✅ | `ADMIN_URL` setting (default `admin/`); set it per environment |
 | 8 | Dependency updates | ✅ | Dependabot weekly (uv, actions, Docker); each update goes through the full gate |
+| 9 | API exception disclosure | ✅ | `apps/core/exceptions.py` logs unexpected API failures and returns a generic `internal_error`; regression-tested in `tests/test_api_errors.py` |
 
 ## Decisions
 

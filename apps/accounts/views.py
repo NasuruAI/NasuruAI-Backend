@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from apps.core import audit
+from apps.core.errors import ApiErrors
 
 from . import mfa, phone_auth
 from .models import EmailVerificationToken, StudentProfile, User
@@ -73,22 +74,10 @@ class LoginView(APIView):
         if mfa.has_mfa(user):
             code = serializer.validated_data.get("otp", "")
             if not code:
-                return Response(
-                    {
-                        "detail": "Enter the code from your authenticator app.",
-                        "code": "mfa_required",
-                    },
-                    status=status.HTTP_401_UNAUTHORIZED,
-                )
+                raise ApiErrors.mfa_required()
             if not mfa.verify(user, code):
                 audit.record("mfa_failed", target=user, actor=user)
-                return Response(
-                    {
-                        "detail": "That code is not right or has already been used.",
-                        "code": "mfa_invalid",
-                    },
-                    status=status.HTTP_401_UNAUTHORIZED,
-                )
+                raise ApiErrors.mfa_invalid()
         elif mfa.is_required_for(user):
             # A staff account with no second factor can still sign in, but only
             # to reach the enrolment screen. The permission class does the rest.
@@ -112,9 +101,7 @@ class VerifyEmailView(APIView):
     def post(self, request):
         user = consume_token(request.data.get("token", ""), EmailVerificationToken.Purpose.VERIFY_EMAIL)
         if user is None:
-            return Response(
-                {"detail": "This link is invalid or has expired."}, status=status.HTTP_400_BAD_REQUEST
-            )
+            raise ApiErrors.invalid_verification_link()
         if not user.email_verified_at:
             user.email_verified_at = timezone.now()
             user.save(update_fields=["email_verified_at"])
@@ -167,9 +154,7 @@ class PasswordResetConfirmView(APIView):
             serializer.validated_data["token"], EmailVerificationToken.Purpose.RESET_PASSWORD
         )
         if user is None:
-            return Response(
-                {"detail": "This link is invalid or has expired."}, status=status.HTTP_400_BAD_REQUEST
-            )
+            raise ApiErrors.invalid_reset_link()
         user.set_password(serializer.validated_data["new_password"])
         user.save(update_fields=["password"])
         audit.record("update", target=user, actor=user, target_label="Password reset")
@@ -345,14 +330,11 @@ class AdminStudentViewSet(ModelViewSet):
 
         profile = getattr(request.user, "admin_profile", None)
         if not (request.user.is_superuser or (profile and profile.has("can_export_data"))):
-            return Response({"detail": "Not permitted."}, status=status.HTTP_403_FORBIDDEN)
+            raise ApiErrors.access_denied()
 
         reason = request.data.get("reason", "").strip()
         if not reason:
-            return Response(
-                {"reason": ["An erasure must record why it was carried out."]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            raise ApiErrors.validation_failed({"reason": ["An erasure must record why it was carried out."]})
         result = erase_student(self.get_object(), user=request.user, reason=reason)
         return Response(result)
 
@@ -391,10 +373,7 @@ class MfaEnrolView(APIView):
 
     @extend_schema(request=None, responses={200: OpenApiResponse(description="Enrolment secret.")})
     def post(self, request):
-        try:
-            return Response(mfa.begin_enrolment(request.user))
-        except ValueError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(mfa.begin_enrolment(request.user))
 
 
 class MfaConfirmView(APIView):
@@ -410,10 +389,7 @@ class MfaConfirmView(APIView):
     def post(self, request):
         serializer = MfaCodeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            codes = mfa.confirm_enrolment(request.user, serializer.validated_data["code"])
-        except ValueError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        codes = mfa.confirm_enrolment(request.user, serializer.validated_data["code"])
         return Response({"recovery_codes": codes})
 
 
@@ -428,12 +404,9 @@ class MfaRecoveryCodesView(APIView):
         serializer = MfaCodeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         if not mfa.has_mfa(request.user):
-            return Response(
-                {"detail": "Two-factor authentication is not switched on."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            raise ApiErrors.mfa_not_enabled()
         if not mfa.verify(request.user, serializer.validated_data["code"]):
-            return Response({"detail": "That code is not right."}, status=status.HTTP_400_BAD_REQUEST)
+            raise ApiErrors.mfa_code_invalid()
         return Response({"recovery_codes": mfa.regenerate_recovery_codes(request.user)})
 
 
@@ -451,14 +424,11 @@ class MfaDisableView(APIView):
         if mfa.is_required_for(request.user):
             # Otherwise the requirement is advisory: anyone could turn it off
             # the moment it became inconvenient.
-            return Response(
-                {"detail": "Staff accounts must keep two-factor authentication switched on."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            raise ApiErrors.mfa_required_for_staff()
         if not mfa.has_mfa(request.user):
-            return Response({"detail": "It is already off."}, status=status.HTTP_400_BAD_REQUEST)
+            raise ApiErrors.mfa_not_enabled()
         if not mfa.verify(request.user, serializer.validated_data["code"]):
-            return Response({"detail": "That code is not right."}, status=status.HTTP_400_BAD_REQUEST)
+            raise ApiErrors.mfa_code_invalid()
 
         mfa.disable(request.user)
         return Response({"detail": "Two-factor authentication is off."})
