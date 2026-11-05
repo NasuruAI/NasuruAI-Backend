@@ -10,6 +10,7 @@ from rest_framework.exceptions import APIException
 class ErrorCode(StrEnum):
     VALIDATION_FAILED = "validation_failed"
     FORBIDDEN = "forbidden"
+    ACCESS_FEE_REQUIRED = "access_fee_required"
     UNAUTHORIZED = "unauthorized"
     INTERNAL_ERROR = "internal_error"
     NOT_FOUND = "not_found"
@@ -67,6 +68,14 @@ class ApiErrors:
             status_code=status.HTTP_403_FORBIDDEN,
             code=ErrorCode.FORBIDDEN,
             message="You do not have permission to perform this action.",
+        )
+
+    @staticmethod
+    def access_fee_required() -> ApiException:
+        return ApiException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code=ErrorCode.ACCESS_FEE_REQUIRED,
+            message="Your platform access is not active yet.",
         )
 
     @staticmethod

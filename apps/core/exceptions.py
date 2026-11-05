@@ -35,6 +35,12 @@ def _catalog_error(exc: Exception, context: dict[str, Any]) -> ApiException | No
     if isinstance(exc, AuthenticationFailed | NotAuthenticated):
         return ApiErrors.unauthenticated()
     if isinstance(exc, (PermissionDenied, DjangoPermissionDenied)):
+        # A permission may declare a more specific code on its detail (e.g.
+        # HasPlatformAccess -> "access_fee_required", which the frontend routes
+        # to checkout on); surface it instead of the generic forbidden code.
+        code = getattr(getattr(exc, "detail", None), "code", None)
+        if code == ErrorCode.ACCESS_FEE_REQUIRED.value:
+            return ApiErrors.access_fee_required()
         return ApiErrors.access_denied()
     if isinstance(exc, (NotFound, Http404)):
         return ApiErrors.not_found()

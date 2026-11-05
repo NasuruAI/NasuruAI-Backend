@@ -38,7 +38,7 @@ dependencies = [
     # what R2 speaks, and no non-S3 client for it exists.
     "django-storages[s3]==1.14.6",
     "boto3==1.43.122",
-    "Pillow==12.3.0",                 # school logos / image uploads
+    "Pillow==13.0.0",                 # school logos / image uploads
     # --- Blog ---
     # Post bodies are authored in Markdown and rendered server-side, so the
     # published HTML is produced once, by one code path, and sanitised before

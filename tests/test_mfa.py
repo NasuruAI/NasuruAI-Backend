@@ -90,7 +90,9 @@ class TestEnrolment:
 
     def test_enrolling_twice_is_refused(self, api, student, no_throttling):
         enrol(api, student.user)
-        assert api.post("/api/auth/mfa/enrol/").status_code == 400
+        response = api.post("/api/auth/mfa/enrol/")
+        assert response.status_code == 409
+        assert response.json()["code"] == "mfa_already_enabled"
 
 
 @pytest.mark.django_db
