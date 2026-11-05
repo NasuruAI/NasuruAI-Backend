@@ -71,18 +71,18 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
         run: |
-          # shellcheck disable=SC2086  # SSH_OPTS is intentionally word-split
           printf '%s\n' "$SSH_KEY" > key
           chmod 600 key
           mkdir -p ~/.ssh
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          SSH_OPTS="-i key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          ssh_opts=(-i key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
 
-          ssh $SSH_OPTS "$SSH_USER@$HOST" 'mkdir -p /opt/nasuru'
-          scp $SSH_OPTS \
+          ssh "${ssh_opts[@]}" "$SSH_USER@$HOST" 'mkdir -p /opt/nasuru'
+          scp "${ssh_opts[@]}" \
             deploy/compose.prod.yml deploy/Caddyfile deploy/deploy.sh \
             "$SSH_USER@$HOST:/opt/nasuru/"
-          ssh $SSH_OPTS "$SSH_USER@$HOST" \
+          # shellcheck disable=SC2029  # $SHA/$ACTOR/$GHCR_TOKEN intentionally expand locally
+          ssh "${ssh_opts[@]}" "$SSH_USER@$HOST" \
             "IMAGE_TAG='$SHA' GHCR_USER='$ACTOR' GHCR_TOKEN='$GHCR_TOKEN' bash /opt/nasuru/deploy.sh"
 
           rm -f key
