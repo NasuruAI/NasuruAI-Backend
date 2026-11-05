@@ -140,6 +140,16 @@ DATABASES = {
 }
 DATABASES["default"]["ATOMIC_REQUESTS"] = True
 DATABASES["default"]["CONN_MAX_AGE"] = env.int("CONN_MAX_AGE", default=60)
+# A transaction-mode connection pooler (Neon's `-pooler` endpoint, pgBouncer)
+# does not support named server-side cursors: Django opens a portal on one
+# backend and the pooler routes the next statement to another, so `.iterator()`
+# and the admin's chunked querysets fail with "portal ... does not exist".
+# Disable server-side cursors whenever the URL points at a pooler; a direct
+# connection (local Postgres) keeps them. Overridable via the env var.
+DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = env.bool(
+    "DISABLE_SERVER_SIDE_CURSORS",
+    default="pooler" in env("DATABASE_URL", default=""),
+)
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "accounts.User"
