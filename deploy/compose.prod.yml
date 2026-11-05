@@ -40,13 +40,11 @@ services:
     <<: *app
     mem_limit: 640m
     # collectstatic on start so WhiteNoise can serve admin/DRF assets; then
-    # hand off (exec) to the image's gunicorn entrypoint. Two workers is the
-    # most a <=2 GB box should run alongside the worker/beat/relay/redis set.
-    command: >
-      sh -c "python manage.py collectstatic --noinput &&
-             exec gunicorn config.wsgi:application
-               --bind 0.0.0.0:8000 --workers 2 --timeout 120
-               --access-logfile - --error-logfile -"
+    # hand off (exec) to gunicorn. Single-line list form on purpose: a YAML
+    # folded block kept the newlines, so `exec gunicorn ...` ran without its
+    # --bind arg and gunicorn fell back to 127.0.0.1 (unreachable from Caddy).
+    # Two workers is the most a <=2 GB box should run alongside the others.
+    command: ["sh", "-c", "python manage.py collectstatic --noinput && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 120 --access-logfile - --error-logfile -"]
     volumes:
       - media:/app/media
 
