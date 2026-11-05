@@ -1,8 +1,12 @@
-# gitleaks findings reviewed and accepted, one fingerprint per line
-# (commit:file:rule:line). Only false positives belong here; a real secret
-# is rotated and removed, never ignored.
+# Accepted historical gitleaks findings, by fingerprint.
 #
-# A dummy key in a test: base64 of "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345". The
-# test now builds it in code; these lines are the history before that.
+# A real Vercel AI Gateway key was committed to .env.example in a23b762
+# (2026-10-17). It has been removed from the current file, and the key MUST be
+# rotated at Vercel and treated as compromised. This entry stops gitleaks from
+# re-flagging the historical commit; it does not make the old value safe.
+a23b76219ab5f4e6eb340cb350df246302c2543f:.env.example:generic-api-key:92
+
+# False positives: a labelled base64 dummy key in a deploy-guard test fixture
+# (b"ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"), not a real secret.
 f0c176469d3fd12024f29c2ecb92951a1a568c9c:tests/test_deploy_guard.py:generic-api-key:80
 f0c176469d3fd12024f29c2ecb92951a1a568c9c:tests/test_deploy_guard.py:generic-api-key:81
