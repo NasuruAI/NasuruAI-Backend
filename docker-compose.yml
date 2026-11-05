@@ -40,9 +40,10 @@ services:
   api:
     build: .
     command: python manage.py runserver 0.0.0.0:8000
+    restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_URL: postgres://nasuru:nasuru@db:5432/nasuru
+      # DATABASE_URL is inherited from .env (Neon); not overridden here.
       REDIS_URL: redis://redis:6379/0
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,api
     volumes:
@@ -51,48 +52,57 @@ services:
     ports:
       - "8010:8000"
     depends_on:
-      db: {condition: service_healthy}
+      # Uses Neon (.env), so no dependency on the local db container.
       redis: {condition: service_healthy}
 
   worker:
     build: .
     command: celery -A config worker --loglevel=info --concurrency=2 -Q celery,interactive,llm,browser,ingest,notify,maintenance
+    restart: unless-stopped
+    healthcheck:
+      disable: true
     env_file: .env
     environment:
-      DATABASE_URL: postgres://nasuru:nasuru@db:5432/nasuru
+      # DATABASE_URL is inherited from .env (Neon); not overridden here.
       REDIS_URL: redis://redis:6379/0
     volumes:
       - .:/app
       - media:/app/media
     depends_on:
-      db: {condition: service_healthy}
+      # Uses Neon (.env), so no dependency on the local db container.
       redis: {condition: service_healthy}
 
   relay:
     build: .
     # The Nasuru AI outbox relay (docs/nasuru-ai/job-queue.md §3.2).
     command: python manage.py taskq_relay
+    restart: unless-stopped
+    healthcheck:
+      disable: true
     env_file: .env
     environment:
-      DATABASE_URL: postgres://nasuru:nasuru@db:5432/nasuru
+      # DATABASE_URL is inherited from .env (Neon); not overridden here.
       REDIS_URL: redis://redis:6379/0
     volumes:
       - .:/app
     depends_on:
-      db: {condition: service_healthy}
+      # Uses Neon (.env), so no dependency on the local db container.
       redis: {condition: service_healthy}
 
   beat:
     build: .
     command: celery -A config beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    restart: unless-stopped
+    healthcheck:
+      disable: true
     env_file: .env
     environment:
-      DATABASE_URL: postgres://nasuru:nasuru@db:5432/nasuru
+      # DATABASE_URL is inherited from .env (Neon); not overridden here.
       REDIS_URL: redis://redis:6379/0
     volumes:
       - .:/app
     depends_on:
-      db: {condition: service_healthy}
+      # Uses Neon (.env), so no dependency on the local db container.
       redis: {condition: service_healthy}
 
 volumes:
