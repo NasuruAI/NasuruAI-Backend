@@ -51,6 +51,10 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: |
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          # The default buildx builder uses the docker driver, which cannot
+          # export a registry cache; a docker-container builder can.
+          docker buildx create --use --driver docker-container --name ci-builder \
+            || docker buildx use ci-builder
           docker buildx build \
             --tag "$IMAGE:$SHA" \
             --tag "$IMAGE:latest" \
