@@ -28,10 +28,13 @@ echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
 echo ">> Pulling image ghcr.io/nasuruai/nasuruai-backend:${IMAGE_TAG}"
 $COMPOSE pull
 
+echo ">> Stopping the current stack (frees memory and releases port 80)"
+$COMPOSE down --remove-orphans
+
 echo ">> Applying database migrations (Neon)"
 $COMPOSE run --rm api python manage.py migrate --noinput
 
-echo ">> Starting / updating services"
+echo ">> Starting services"
 $COMPOSE up -d --remove-orphans
 
 echo ">> Pruning old images"

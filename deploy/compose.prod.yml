@@ -2,6 +2,11 @@
 # DATABASE_URL in /opt/nasuru/.env); only Redis and the app processes run here.
 # Caddy terminates TLS and is the only service that publishes ports.
 #
+# Tuned for a small (<=2 GB) instance: each service has a mem_limit so a single
+# container is OOM-killed and restarted instead of the whole box going down
+# (which previously took sshd with it). Still add host swap (see docs/ci.md) -
+# the limits are ceilings, not a substitute for headroom.
+#
 # Interpolated variables (IMAGE_TAG, DOMAIN, ACME_EMAIL) come from the shell
 # (deploy.sh exports IMAGE_TAG) or from /opt/nasuru/.env, which Compose reads
 # automatically for ${...} substitution.
@@ -17,6 +22,7 @@ services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    mem_limit: 128m
     ports:
       - "80:80"
       - "443:443"
@@ -32,19 +38,24 @@ services:
 
   api:
     <<: *app
+    mem_limit: 640m
     # collectstatic on start so WhiteNoise can serve admin/DRF assets; then
-    # hand off (exec) to the image's gunicorn entrypoint.
+    # hand off (exec) to the image's gunicorn entrypoint. Two workers is the
+    # most a <=2 GB box should run alongside the worker/beat/relay/redis set.
     command: >
       sh -c "python manage.py collectstatic --noinput &&
              exec gunicorn config.wsgi:application
-               --bind 0.0.0.0:8000 --workers 3 --timeout 120
+               --bind 0.0.0.0:8000 --workers 2 --timeout 120
                --access-logfile - --error-logfile -"
     volumes:
       - media:/app/media
 
   worker:
     <<: *app
-    command: celery -A config worker --loglevel=info --concurrency=2 -Q celery,interactive,llm,browser,ingest,notify,maintenance
+    mem_limit: 640m
+    # One child, recycled every 100 tasks so a Chromium/Playwright run can't
+    # leak the process to death on a small box.
+    command: celery -A config worker --loglevel=info --concurrency=1 --max-tasks-per-child=100 -Q celery,interactive,llm,browser,ingest,notify,maintenance
     healthcheck:
       disable: true
     volumes:
@@ -52,12 +63,14 @@ services:
 
   relay:
     <<: *app
+    mem_limit: 256m
     command: python manage.py taskq_relay
     healthcheck:
       disable: true
 
   beat:
     <<: *app
+    mem_limit: 256m
     command: celery -A config beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
     healthcheck:
       disable: true
@@ -65,7 +78,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    mem_limit: 192m
+    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction
     volumes:
       - redisdata:/data
     healthcheck:

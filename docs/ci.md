@@ -166,7 +166,18 @@ sudo curl -SL "https://github.com/docker/compose/releases/download/v2.29.7/docke
 sudo chmod +x /usr/libexec/docker/cli-plugins/docker-compose
 
 sudo mkdir -p /opt/nasuru && sudo chown ec2-user:ec2-user /opt/nasuru
+
+# Swap: essential on a <=2 GB box. Without it the app set can OOM the host and
+# take sshd down with it. 2 GB swapfile, persisted across reboots:
+sudo dd if=/dev/zero of=/swapfile bs=1M count=2048
+sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
+
+On a small instance the stack is memory-tuned in `compose.prod.yml` (per-service
+`mem_limit`, two gunicorn workers, one recycled Celery child). A container that
+exceeds its limit is OOM-killed and restarted by `restart: unless-stopped`,
+rather than the whole host going down.
 
 ### Host `.env` (once, holds the secrets)
 
