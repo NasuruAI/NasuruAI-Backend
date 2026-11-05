@@ -1,0 +1,81 @@
+# Production stack for the EC2 host. The database is Neon (external, set via
+# DATABASE_URL in /opt/nasuru/.env); only Redis and the app processes run here.
+# Caddy terminates TLS and is the only service that publishes ports.
+#
+# Interpolated variables (IMAGE_TAG, DOMAIN, ACME_EMAIL) come from the shell
+# (deploy.sh exports IMAGE_TAG) or from /opt/nasuru/.env, which Compose reads
+# automatically for ${...} substitution.
+
+x-app: &app
+  image: ghcr.io/nasuruai/nasuruai-backend:${IMAGE_TAG:-latest}
+  restart: unless-stopped
+  env_file: .env
+  depends_on:
+    redis: {condition: service_healthy}
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on:
+      - api
+
+  api:
+    <<: *app
+    # collectstatic on start so WhiteNoise can serve admin/DRF assets; then
+    # hand off (exec) to the image's gunicorn entrypoint.
+    command: >
+      sh -c "python manage.py collectstatic --noinput &&
+             exec gunicorn config.wsgi:application
+               --bind 0.0.0.0:8000 --workers 3 --timeout 120
+               --access-logfile - --error-logfile -"
+    volumes:
+      - media:/app/media
+
+  worker:
+    <<: *app
+    command: celery -A config worker --loglevel=info --concurrency=2 -Q celery,interactive,llm,browser,ingest,notify,maintenance
+    healthcheck:
+      disable: true
+    volumes:
+      - media:/app/media
+
+  relay:
+    <<: *app
+    command: python manage.py taskq_relay
+    healthcheck:
+      disable: true
+
+  beat:
+    <<: *app
+    command: celery -A config beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    healthcheck:
+      disable: true
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  redisdata:
+  caddydata:
+  caddyconfig:
+  media:

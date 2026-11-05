@@ -100,3 +100,105 @@ for `main`:
 - New actions are pinned by SHA: `gh api repos/OWNER/ACTION/git/ref/tags/vX.Y.Z`.
 - Run `actionlint` on workflow changes before pushing; the `lint` job will
   otherwise do it for you.
+
+# Deploy
+
+`.github/workflows/deploy.yml` ships the backend to the EC2 host. It is **not**
+part of the merge gate: it runs *after* `Backend CI` finishes successfully on
+`main` (`workflow_run`), or on demand (`workflow_dispatch`). So only a commit
+that already went green through the gate above is ever built and deployed.
+
+```
+push to main ─> Backend CI (the gate) ─> on success ─> Deploy
+                                                         ├─ docker buildx build --push  ->  GHCR
+                                                         └─ ssh ec2-user@host  ->  deploy.sh
+```
+
+## What runs where
+
+| Piece | Where | Notes |
+|---|---|---|
+| Image | `ghcr.io/nasuruai/nasuruai-backend:<sha>` (+ `:latest`) | Built and pushed by the workflow; the host pulls it |
+| `api` | EC2 container | gunicorn; `collectstatic` on start; WhiteNoise serves static |
+| `worker` / `relay` / `beat` | EC2 containers | same image, different commands |
+| `redis` | EC2 container | broker + cache, `redisdata` volume |
+| `caddy` | EC2 container | the only published ports (80/443); TLS via Let's Encrypt; reverse-proxies `api:8000` |
+| Postgres | **Neon** (external) | `DATABASE_URL` in `/opt/nasuru/.env`; migrations run each deploy |
+| Media | **R2** (external) | `USE_R2=True`; see `push_media_to_r2` |
+
+Deploy assets live in `deploy/`: `compose.prod.yml`, `Caddyfile`, `deploy.sh`
+(run on the host), and `env.production.example` (template for the host `.env`).
+`deploy.sh` logs in to GHCR, pulls, runs `migrate`, `up -d`, prunes.
+
+## One-time setup
+
+### Repository secrets (Settings → Secrets and variables → Actions)
+
+| Secret | Value |
+|---|---|
+| `EC2_HOST` | the instance public IP / DNS (e.g. `13.51.85.96`) |
+| `EC2_USER` | `ec2-user` |
+| `EC2_SSH_KEY` | the full contents of `nasuru_ai.pem` (BEGIN…END, with newlines) |
+
+GHCR needs no secret: the workflow's `GITHUB_TOKEN` (with `packages: write`)
+pushes the image, and the same token is handed to the host for the pull.
+
+### DNS and security group
+
+- Point the domain's **A record** at the instance IP.
+- Open inbound **80** and **443** to the internet (ACME + HTTPS) and **22** for
+  the CI SSH (key-only; tighten to GitHub's Actions IP ranges if you want).
+
+### Host bootstrap (Amazon Linux 2023, once)
+
+```bash
+ssh -i backend/nasuru_ai.pem ec2-user@13.51.85.96
+
+sudo dnf update -y
+sudo dnf install -y docker
+sudo systemctl enable --now docker
+sudo usermod -aG docker ec2-user          # then re-login for the group
+
+# Compose v2 plugin (not in the AL2023 docker package):
+sudo mkdir -p /usr/libexec/docker/cli-plugins
+sudo curl -SL "https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-$(uname -s)-$(uname -m)" \
+  -o /usr/libexec/docker/cli-plugins/docker-compose
+sudo chmod +x /usr/libexec/docker/cli-plugins/docker-compose
+
+sudo mkdir -p /opt/nasuru && sudo chown ec2-user:ec2-user /opt/nasuru
+```
+
+### Host `.env` (once, holds the secrets)
+
+Copy `deploy/env.production.example` to `/opt/nasuru/.env` and fill it in.
+
+- `DATABASE_URL` — the **Neon** URL (same one the app already uses).
+- `FIELD_ENCRYPTION_KEY` — **reuse the existing key**, do not regenerate: the
+  candidate documents/keys already in Neon are encrypted with it, and a new key
+  makes them unreadable. (`DJANGO_SECRET_KEY` can be fresh — `make keys`.)
+- `DOMAIN`, `ACME_EMAIL` — for Caddy's certificate.
+- `DJANGO_ALLOWED_HOSTS` — include the domain and the IP.
+- `USE_R2=True` plus the `R2_*` credentials.
+
+## First release and routine deploys
+
+The `workflow_run` trigger only arms once `deploy.yml` exists on `main`. So:
+
+1. Merge this to `main`.
+2. Kick the **first** deploy by hand: Actions → **Deploy** → *Run workflow*.
+3. After that, every push to `main` that passes `Backend CI` deploys itself.
+
+Manual deploy (also the rollback path — dispatch an older commit is not
+supported via the UI, so to roll back, `ssh` in and
+`IMAGE_TAG=<old-sha> docker compose -f compose.prod.yml up -d` from
+`/opt/nasuru`).
+
+## Verifying and operating
+
+```bash
+ssh -i backend/nasuru_ai.pem ec2-user@13.51.85.96
+cd /opt/nasuru
+docker compose -f compose.prod.yml ps
+docker compose -f compose.prod.yml logs -f api
+curl -fsS https://<domain>/health/
+```

@@ -1,0 +1,84 @@
+# Build the image and run it on the EC2 host, once Backend CI has gone green on
+# main. Triggered by Backend CI completing (so only tested commits deploy), or
+# manually. Kept dependency-free on purpose: raw `docker buildx` and `ssh`, with
+# only actions/checkout pinned by SHA, matching the security posture in
+# docs/ci.md.
+
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["Backend CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/nasuruai/nasuruai-backend
+
+jobs:
+  deploy:
+    # Skip when the triggering CI run failed; manual runs always proceed.
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Resolve the commit to deploy
+        id: sha
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            echo "sha=${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.sha.outputs.sha }}
+
+      - name: Build and push image to GHCR
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker buildx build \
+            --tag "$IMAGE:$SHA" \
+            --tag "$IMAGE:latest" \
+            --cache-from "type=registry,ref=$IMAGE:buildcache" \
+            --cache-to "type=registry,ref=$IMAGE:buildcache,mode=max" \
+            --push .
+
+      - name: Copy deploy assets and run the deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          HOST: ${{ secrets.EC2_HOST }}
+          SSH_USER: ${{ secrets.EC2_USER }}
+          SHA: ${{ steps.sha.outputs.sha }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          # shellcheck disable=SC2086  # SSH_OPTS is intentionally word-split
+          printf '%s\n' "$SSH_KEY" > key
+          chmod 600 key
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          SSH_OPTS="-i key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+
+          ssh $SSH_OPTS "$SSH_USER@$HOST" 'mkdir -p /opt/nasuru'
+          scp $SSH_OPTS \
+            deploy/compose.prod.yml deploy/Caddyfile deploy/deploy.sh \
+            "$SSH_USER@$HOST:/opt/nasuru/"
+          ssh $SSH_OPTS "$SSH_USER@$HOST" \
+            "IMAGE_TAG='$SHA' GHCR_USER='$ACTOR' GHCR_TOKEN='$GHCR_TOKEN' bash /opt/nasuru/deploy.sh"
+
+          rm -f key

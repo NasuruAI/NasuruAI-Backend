@@ -1,0 +1,16 @@
+# Caddy terminates TLS (automatic Let's Encrypt) and reverse-proxies to the
+# gunicorn api container. DOMAIN and ACME_EMAIL are injected from the
+# environment (see compose.prod.yml / /opt/nasuru/.env).
+#
+# Requirements for the certificate to issue:
+#   * DOMAIN's DNS A record points at this host's public IP.
+#   * Ports 80 and 443 are open to the internet in the security group.
+
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy api:8000
+}
