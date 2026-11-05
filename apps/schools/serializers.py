@@ -86,6 +86,87 @@ class ProgrammeSerializer(serializers.ModelSerializer):
         read_only_fields = ("id", "slug")
 
 
+class PublicProgrammeSchoolSerializer(serializers.ModelSerializer):
+    country_name = serializers.CharField(source="country.name", read_only=True, allow_null=True, default=None)
+    country_code = serializers.CharField(
+        source="country.iso_code", read_only=True, allow_null=True, default=None
+    )
+    province = serializers.SerializerMethodField()
+    logo_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = School
+        fields: tuple[str, ...] = (
+            "id",
+            "name",
+            "kind",
+            "country_name",
+            "country_code",
+            "city",
+            "province",
+            "website",
+            "description",
+            "logo_url",
+        )
+
+    def get_province(self, obj) -> str:
+        return (obj.attributes or {}).get("applyboard", {}).get("province", "")
+
+    def get_logo_url(self, obj) -> str:
+        logo_url = (obj.attributes or {}).get("applyboard", {}).get("logo_url", "")
+        if logo_url:
+            return logo_url
+        return obj.logo.url if obj.logo else ""
+
+
+class PublicProgrammeApplyBoardSerializer(serializers.Serializer):
+    program_level_label = serializers.CharField(required=False, allow_blank=True)
+    min_length = serializers.IntegerField(required=False, allow_null=True)
+    max_length = serializers.IntegerField(required=False, allow_null=True)
+    program_intakes = serializers.ListField(child=serializers.DictField(), required=False)
+    tags = serializers.ListField(child=serializers.CharField(), required=False)
+    application_fee = serializers.JSONField(required=False, allow_null=True)
+    application_enabled = serializers.BooleanField(required=False, allow_null=True)
+    success_score = serializers.JSONField(required=False, allow_null=True)
+
+
+class PublicProgrammeSerializer(serializers.ModelSerializer):
+    school = PublicProgrammeSchoolSerializer(read_only=True)
+    applyboard = PublicProgrammeApplyBoardSerializer(
+        source="attributes.applyboard", read_only=True, default=dict
+    )
+
+    class Meta:
+        model = Programme
+        fields: tuple[str, ...] = (
+            "id",
+            "name",
+            "level",
+            "duration_months",
+            "tuition_amount",
+            "tuition_currency",
+            "language_of_instruction",
+            "intakes",
+            "application_opens",
+            "application_deadline",
+            "school",
+            "applyboard",
+        )
+
+
+class PublicProgrammeCountryOptionSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    name = serializers.CharField()
+    programme_count = serializers.IntegerField()
+
+
+class PublicProgrammeFilterOptionsSerializer(serializers.Serializer):
+    countries = PublicProgrammeCountryOptionSerializer(many=True)
+    levels = serializers.ListField(child=serializers.DictField())
+    school_types = serializers.ListField(child=serializers.DictField())
+    currencies = serializers.ListField(child=serializers.CharField())
+
+
 class SchoolSerializer(serializers.ModelSerializer):
     country_name = serializers.CharField(source="country.name", read_only=True, default=None)
     programmes = ProgrammeSerializer(many=True, read_only=True)

@@ -127,6 +127,16 @@ urlpatterns = [
     # policy pages and the share card all render from this one response, and a
     # price behind a token is a price that gets hardcoded somewhere else.
     path("pricing/", pricing_api.PublicPricingView.as_view(), name="pricing"),
+    path(
+        "catalogue/programmes/",
+        school_views.PublicProgrammeListView.as_view(),
+        name="public-programmes",
+    ),
+    path(
+        "catalogue/programme-filters/",
+        school_views.PublicProgrammeFilterOptionsView.as_view(),
+        name="public-programme-filters",
+    ),
     path("payments/gateways/", payment_views.GatewayOptionsView.as_view(), name="gateway-options"),
     path("payments/initiate/", payment_views.InitiatePaymentView.as_view(), name="initiate-payment"),
     path("payments/verify/", payment_views.VerifyPaymentView.as_view(), name="verify-payment"),

@@ -127,6 +127,7 @@ class Programme(BaseModel, ArchivableModel):
         UNDERGRADUATE = "undergraduate", "Undergraduate"
         POSTGRADUATE = "postgraduate", "Postgraduate"
         DOCTORATE = "doctorate", "Doctorate"
+        SECONDARY = "secondary", "Secondary school"
         LANGUAGE = "language", "Language course"
 
     school = models.ForeignKey(School, on_delete=models.CASCADE, related_name="programmes")
