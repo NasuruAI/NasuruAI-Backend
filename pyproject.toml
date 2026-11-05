@@ -69,16 +69,16 @@ dependencies = [
 [dependency-groups]
 # Installed by `uv sync` locally, excluded from the image by `--no-dev`.
 dev = [
-    "pytest==9.1.1",
+    "pytest==9.2.0",
     "pytest-django==4.14.0",
     "factory-boy==3.3.3",
-    "ruff==0.16.10",
+    "ruff==0.17.3",
     "pytest-cov==7.1.0",              # coverage gate in CI
     # Type checking: run by the pre-commit hook and CI.
     "mypy==2.3.1",
-    "django-stubs[compatible-mypy]==6.1.1",
+    "django-stubs[compatible-mypy]==6.1.2",
     "djangorestframework-stubs[compatible-mypy]==3.18.1",
-    "pre-commit==4.6.2",              # runs lint and mypy on every commit
+    "pre-commit==4.7.0",              # runs lint and mypy on every commit
 ]
 
 # There is no package to build here — this is an application, not a library —
