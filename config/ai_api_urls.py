@@ -68,6 +68,7 @@ urlpatterns = [
     path("meta/", ai_api.MetaView.as_view(), name="meta"),
     # Progress of long-running work: answer packs, CVs, checks (job-queue.md).
     path("tasks/<uuid:task_id>/", taskq_views.TaskStatusView.as_view(), name="task-status"),
+    path("tasks/<uuid:task_id>/events/", taskq_views.TaskEventsView.as_view(), name="task-events"),
     path("tasks/<uuid:task_id>/cancel/", taskq_views.TaskCancelView.as_view(), name="task-cancel"),
     # Evidence, public by design (principles A1): source lines, facts, freshness.
     path("sources/<uuid:source_id>/", source_views.PublicSourceView.as_view(), name="source"),
