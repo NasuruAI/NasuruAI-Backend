@@ -290,7 +290,12 @@ class OfferCheck(BaseModel):
         SCAM = "scam", "Likely scam"
 
     candidate = models.ForeignKey(
-        "candidates.Candidate", on_delete=models.CASCADE, related_name="offer_checks"
+        "candidates.Candidate",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="offer_checks",
+        help_text="Null for an anonymous public free-tool check (web.md §3).",
     )
     text = models.TextField(blank=True, help_text="What the candidate pasted.")
     file = models.FileField(upload_to=offer_check_path, max_length=300, blank=True)

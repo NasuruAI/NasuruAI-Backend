@@ -53,6 +53,8 @@ from .serializers import (
     OfferCheckCreateSerializer,
     OfferCheckSerializer,
     OfferSaveSerializer,
+    PublicOfferCheckCreateSerializer,
+    PublicOfferCheckSerializer,
     PublicScamSerializer,
     ReportSerializer,
     ReviewSerializer,
@@ -472,6 +474,42 @@ class OfferCheckDetailView(APIView):
     def delete(self, request, check_id):
         scams.delete_offer_check(_own_check(request, check_id))
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PublicOfferCheckView(_ScopedPost, APIView):
+    """The free, no-account offer checker (web.md §3, §7.3): paste an offer and
+    get the same scam verdict a candidate gets. Anonymous and text-only, held
+    down by the ``public_offer_check`` scope (on top of the global anonymous
+    floor) so the paid model step can't be run up by a stranger. The unguessable
+    check id is the only handle on the result, read back through
+    ``PublicOfferCheckDetailView``."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_scope = "public_offer_check"
+
+    @extend_schema(request=PublicOfferCheckCreateSerializer, responses={202: PublicOfferCheckSerializer})
+    def post(self, request):
+        body = PublicOfferCheckCreateSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            check = scams.start_public_offer_check(text=body.validated_data["text"])
+        except scams.ScamError as exc:
+            return _scam_error(exc)
+        return Response(PublicOfferCheckSerializer(check).data, status=status.HTTP_202_ACCEPTED)
+
+
+class PublicOfferCheckDetailView(APIView):
+    """Poll an anonymous check by its id. Scoped to anonymous checks only, so a
+    guessed id can never surface a signed-in candidate's check."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+
+    @extend_schema(responses=PublicOfferCheckSerializer)
+    def get(self, request, check_id):
+        check = get_object_or_404(OfferCheck, pk=check_id, candidate__isnull=True)
+        return Response(PublicOfferCheckSerializer(check).data)
 
 
 class OfferSaveView(APIView):

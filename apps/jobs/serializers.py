@@ -132,6 +132,42 @@ class OfferCheckCreateSerializer(serializers.Serializer):
         return attrs
 
 
+class PublicOfferCheckCreateSerializer(serializers.Serializer):
+    """The public free tool: pasted text only (web.md §3). No file field — an
+    upload needs the candidate-bound vault, so it stays a signed-in feature."""
+
+    text = serializers.CharField(max_length=offers.MAX_TEXT, trim_whitespace=True)
+
+
+class PublicOfferCheckSerializer(serializers.ModelSerializer):
+    """What an anonymous caller may read back: the verdict and its evidence from
+    their own pasted text, and nothing that belongs to a candidate (no file,
+    saved document, or employer link)."""
+
+    verdict_label = serializers.CharField(source="get_verdict_display", read_only=True)
+    checks = serializers.JSONField(source="results", read_only=True)
+    next_steps = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OfferCheck
+        fields: tuple[str, ...] = (
+            "id",
+            "status",
+            "verdict",
+            "verdict_label",
+            "checks",
+            "extracted",
+            "next_steps",
+            "error",
+            "task_id",
+            "created_at",
+            "completed_at",
+        )
+
+    def get_next_steps(self, obj) -> list[dict]:
+        return offers.next_steps(obj) if obj.status == OfferCheck.Status.DONE else []
+
+
 class OfferCheckSerializer(serializers.ModelSerializer):
     verdict_label = serializers.CharField(source="get_verdict_display", read_only=True)
     checks = serializers.JSONField(source="results", read_only=True)

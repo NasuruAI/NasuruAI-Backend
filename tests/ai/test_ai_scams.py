@@ -421,3 +421,47 @@ def test_staff_see_a_reporter_only_when_they_chose_to_be_named(
     assert sorted(str(row["reporter"]) for row in rows) == ["None", "r1@example.com"]
     assert all(row["reports_on_job"] == 2 for row in rows)
     assert ai_client.get(f"{BASE}/staff/scam-reports/").status_code == 403
+
+
+# --- The free, no-account offer checker (web.md §3, "limited anonymous use") -------------------
+
+
+def public_check(text, client=None):
+    """Paste an offer into the public tool, run the task, read the verdict back."""
+    client = client or APIClient()
+    response = client.post(f"{BASE}/tools/offer-check/", {"text": text}, format="json")
+    assert response.status_code == 202, response.data
+    taskq.drain()
+    return client.get(f"{BASE}/tools/offer-check/{response.data['id']}/").data
+
+
+def test_a_stranger_can_check_an_offer_without_an_account(rdap, fake_llm):
+    # The same pipeline a candidate gets: the rules alone catch SCAM_TEXT's fee,
+    # so the verdict holds even when the model can't read it.
+    fake_llm.script(offers.PURPOSE, LlmPermanentError("bad request"))
+    data = public_check(SCAM_TEXT)
+    assert data["status"] == "done"
+    assert data["verdict"] == "scam" and data["verdict_label"] == "Likely scam"
+    assert outcomes(data)["fee_requested"] == "fail"
+
+
+def test_the_public_checker_takes_text_only(rdap, fake_llm):
+    # A pasted file is not part of the free tool: no text means nothing to check.
+    file = SimpleUploadedFile("offer.pdf", PDF, content_type="application/pdf")
+    response = APIClient().post(f"{BASE}/tools/offer-check/", {"file": file}, format="multipart")
+    assert response.status_code == 400
+
+
+def test_an_empty_paste_is_rejected(rdap):
+    assert APIClient().post(f"{BASE}/tools/offer-check/", {"text": "   "}, format="json").status_code == 400
+
+
+def test_an_anonymous_check_belongs_to_no_candidate(rdap, fake_llm):
+    response = APIClient().post(f"{BASE}/tools/offer-check/", {"text": SCAM_TEXT}, format="json")
+    assert OfferCheck.objects.get(pk=response.data["id"]).candidate_id is None
+
+
+def test_a_stranger_cannot_read_a_signed_in_candidates_check(candidate_client, rdap, fake_llm):
+    # A candidate's check must never surface through the public endpoint, even with its id.
+    mine = candidate_client.post(f"{BASE}/checks/offers/", {"text": SCAM_TEXT}, format="json")
+    assert APIClient().get(f"{BASE}/tools/offer-check/{mine.data['id']}/").status_code == 404

@@ -128,7 +128,7 @@ def read_with_model(check: OfferCheck) -> dict | None:
         system=SYSTEM_PROMPT,
         prompt=[{"role": "user", "content": _content(check)}],
         max_tokens=2000,
-        subject=f"candidate:{check.candidate_id}",
+        subject=f"candidate:{check.candidate_id}" if check.candidate_id else f"offer-check:{check.pk}",
     )
     return parsed.model_dump(mode="json")
 

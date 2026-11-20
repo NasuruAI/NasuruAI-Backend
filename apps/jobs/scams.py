@@ -90,6 +90,33 @@ def start_offer_check(candidate, *, text: str = "", upload=None, owner=None) -> 
     return check
 
 
+def start_public_offer_check(text: str) -> OfferCheck:
+    """An anonymous, text-only offer check for the public free tool (web.md §3,
+    "limited anonymous use"). No candidate, no file: a file would need the vault,
+    which is bound to a candidate, so uploads stay a signed-in feature. Everything
+    else — the model reading and the plain-rule checks — runs exactly as it does
+    for a candidate's check."""
+    text = (text or "").strip()
+    if not text:
+        raise OfferRejected("Paste the offer to check it.")
+    if len(text) > offers.MAX_TEXT:
+        raise OfferRejected(
+            f"That's longer than we can check ({offers.MAX_TEXT:,} characters). Paste the offer itself."
+        )
+    check = OfferCheck(candidate=None, text=text)
+    with transaction.atomic():
+        check.save()
+        enqueued = enqueue(
+            "jobs.check_offer",
+            {"offer_check_id": str(check.pk)},
+            singleflight_key=f"jobs.check_offer:{check.pk}",
+            subject=f"offer-check:{check.pk}",
+        )
+        check.task_id = enqueued.id
+        check.save(update_fields=["task_id"])
+    return check
+
+
 def complete_offer_check(check_id, facts: dict, results: list[dict], verdict: str) -> str:
     employer = offers.matching_employer(facts)
     OfferCheck.objects.filter(pk=check_id).update(
@@ -145,6 +172,10 @@ def save_offer_to_documents(check: OfferCheck, *, owner=None, keep_anyway: bool 
             "This offer didn't pass our checks. Save it anyway only if you want a record of it."
         )
     candidate = check.candidate
+    if candidate is None:
+        # Only a candidate's own check reaches here; an anonymous public check
+        # has no account (and no vault) to keep the letter in.
+        raise OfferRejected("Sign in to keep a copy of this offer.")
     if check.file:
         content = vault.read(check.file, candidate)
         name = f"offer-letter.{(check.content_type or 'application/pdf').split('/')[1]}"

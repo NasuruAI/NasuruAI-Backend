@@ -335,6 +335,9 @@ REST_FRAMEWORK = {
         # Nasuru AI offer checks (B10): each can be a model call, and nobody
         # checks 30 offers in an hour by hand.
         "offer_check": "30/hour",
+        # The free, no-account offer checker (web.md §3): anonymous and a paid
+        # model step, so tighter than the signed-in one and keyed by IP.
+        "public_offer_check": "10/hour",
         "scam_report": "20/day",
         # Pairing codes are 6 digits: attempts must be scarce to keep guessing useless.
         "extension_pair": "10/hour",

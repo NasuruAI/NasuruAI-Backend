@@ -374,6 +374,13 @@ urlpatterns = [
         name="offer-check-report",
     ),
     path("checks/offers/<uuid:check_id>/save/", job_views.OfferSaveView.as_view(), name="offer-check-save"),
+    # The free, no-account offer checker (web.md §3): paste text only, throttled.
+    path("tools/offer-check/", job_views.PublicOfferCheckView.as_view(), name="tools-offer-check"),
+    path(
+        "tools/offer-check/<uuid:check_id>/",
+        job_views.PublicOfferCheckDetailView.as_view(),
+        name="tools-offer-check-detail",
+    ),
     path("guide/job-offer/", job_views.JobOfferGuideView.as_view(), name="guide-job-offer"),
     path("scams/", job_views.PublicScamListView.as_view(), name="scams"),
     path("routes/", rule_views.RouteListView.as_view(), name="routes"),
