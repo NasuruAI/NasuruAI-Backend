@@ -497,6 +497,10 @@ SOURCES_USER_AGENT = env(
 SOURCES_FETCH_TIMEOUT_SECONDS = 30
 SOURCES_REQUESTS_PER_SECOND_PER_HOST = 0.5
 SOURCES_RATE_LIMIT_ENABLED = env.bool("SOURCES_RATE_LIMIT_ENABLED", default=True)
+# When a live official page is behind a WAF that blocks us (a challenge page or
+# a 403), fall back to the page's Internet Archive snapshot so the knowledge
+# base still gets the real content. See apps/sources/fetch.py.
+SOURCES_WAYBACK_FALLBACK = env.bool("SOURCES_WAYBACK_FALLBACK", default=True)
 
 # Job ingestion (apps.ingestion)
 INGESTION_USER_AGENT = env(

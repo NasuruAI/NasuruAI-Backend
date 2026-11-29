@@ -11,9 +11,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.robotparser import RobotFileParser
 
 from django.conf import settings
@@ -116,9 +118,84 @@ def _limits(host: str):
     )
 
 
+# When the live site is actively blocking us (a WAF challenge, a 403/451), the
+# Internet Archive holds a copy of the real page and is not bot-protected. The
+# content is as of the snapshot date, not live, but the official page's own words
+# are what the grounded Q&A needs — far better than a challenge stub, and a
+# researcher is still asked to confirm. Disable with SOURCES_WAYBACK_FALLBACK=False.
+WAYBACK_AVAILABILITY = "https://archive.org/wayback/available?url="
+
+
+def _fetch_via_wayback(url: str) -> Fetched | None:
+    """The latest Internet Archive snapshot of ``url``, or None if none is usable."""
+    if not getattr(settings, "SOURCES_WAYBACK_FALLBACK", True):
+        return None
+    timeout = getattr(settings, "SOURCES_FETCH_TIMEOUT_SECONDS", 30)
+    try:
+        lookup = http_get(
+            WAYBACK_AVAILABILITY + quote(url, safe=""), {"User-Agent": user_agent()}, timeout=20
+        )
+        if lookup.status != 200:
+            return None
+        snapshot = (json.loads(lookup.text).get("archived_snapshots") or {}).get("closest") or {}
+    except Exception as exc:  # noqa: BLE001 - the archive lookup is best-effort
+        logger.warning("Wayback lookup failed for %s: %s", url, exc)
+        return None
+
+    if not snapshot.get("available") or not snapshot.get("url"):
+        return None
+    # The "id_" modifier after the timestamp returns the original page bytes
+    # without the Archive's injected toolbar, so extraction sees the real page.
+    snap_url = snapshot["url"].replace("http://", "https://", 1)
+    raw_url = re.sub(r"(/web/\d+)/", r"\1id_/", snap_url, count=1)
+    try:
+        response = http_get(raw_url, {"User-Agent": user_agent()}, timeout=timeout)
+    except Exception as exc:  # noqa: BLE001 - the archive fetch is best-effort
+        logger.warning("Wayback snapshot fetch failed for %s: %s", raw_url, exc)
+        return None
+    if response.status != 200 or not response.text:
+        return None
+    text = normalize.normalize(response.text, response.headers.get("content-type", "text/html"))
+    if normalize.is_suspect_content(text):
+        return None
+    logger.info("Served %s from the Internet Archive snapshot %s", url, snapshot.get("timestamp"))
+    return Fetched(not_modified=False, text=text, hash=normalize.content_hash(text))
+
+
 def fetch(url: str, *, etag: str = "", last_modified: str = "") -> Fetched:
     """Fetch and normalise ``url``. Raises :class:`FetchBlocked` or
     :class:`FetchFailed`; rate limits raise :class:`apps.taskq.errors.Waiting`.
+
+    The live site is tried first (Playwright for the WAF-protected hosts). When it
+    is actively blocking us — a 403/451, or a 200 whose body is a bot-protection
+    page — we fall back to the Internet Archive's snapshot, so the knowledge base
+    gets the real content instead of a challenge stub.
+    """
+    try:
+        result = _fetch_primary(url, etag=etag, last_modified=last_modified)
+    except FetchBlocked:
+        raise  # robots.txt / unsafe URL: not permitted to read it at all.
+    except FetchFailed as exc:
+        if exc.status in (403, 451):
+            archived = _fetch_via_wayback(url)
+            if archived is not None:
+                return archived
+        raise
+
+    if not result.not_modified and normalize.is_suspect_content(result.text):
+        archived = _fetch_via_wayback(url)
+        if archived is not None:
+            return archived
+        raise FetchBlocked(
+            f"{url} returned a bot-protection or empty page and no usable archive snapshot exists."
+        )
+    return result
+
+
+def _fetch_primary(url: str, *, etag: str = "", last_modified: str = "") -> Fetched:
+    """Fetch and normalise ``url`` directly from the live site. Raises
+    :class:`FetchBlocked` or :class:`FetchFailed`; rate limits raise
+    :class:`apps.taskq.errors.Waiting`.
 
     For JavaScript-heavy sites (WAF-protected), uses Playwright with stealth mode.
     """
