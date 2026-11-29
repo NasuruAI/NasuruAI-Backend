@@ -20,6 +20,17 @@ cd /opt/nasuru
 
 export IMAGE_TAG
 
+# Persist the deployed tag so a later `docker compose` on this host — a reboot,
+# or a manual `up` — reuses this exact image instead of resolving the default
+# `:latest`, which is not published to GHCR and fails the pull (unauthorized),
+# taking the stack down. CI always passes IMAGE_TAG explicitly, so this only
+# affects invocations that don't.
+if grep -q '^IMAGE_TAG=' .env 2>/dev/null; then
+  sed -i "s|^IMAGE_TAG=.*|IMAGE_TAG=${IMAGE_TAG}|" .env
+else
+  echo "IMAGE_TAG=${IMAGE_TAG}" >> .env
+fi
+
 COMPOSE="docker compose -f compose.prod.yml"
 
 echo ">> Logging in to GHCR"
