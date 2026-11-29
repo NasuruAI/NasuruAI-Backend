@@ -548,12 +548,12 @@ def test_editing_a_post_snapshots_the_previous_body(api, editor, draft, no_throt
 
 
 # ---------------------------------------------------------------------------
-# AI assist endpoints — the parts that do not call Claude
+# AI assist endpoints — the parts that do not call the model
 # ---------------------------------------------------------------------------
 
 
 def test_ai_assist_says_so_when_it_is_not_configured(api, editor, settings, no_throttling):
-    settings.ANTHROPIC_API_KEY = ""
+    settings.AI_LLM_BACKEND, settings.AI_GATEWAY_API_KEY = "vercel", ""
     api.force_authenticate(user=editor)
     response = api.post("/api/admin/blog/ai/", {"task": "review", "body": "x"}, format="json")
     assert response.status_code == 503
@@ -561,7 +561,7 @@ def test_ai_assist_says_so_when_it_is_not_configured(api, editor, settings, no_t
 
 
 def test_the_review_task_runs_without_a_model_call(api, editor, settings, no_throttling):
-    settings.ANTHROPIC_API_KEY = "sk-ant-not-a-real-key"
+    settings.AI_LLM_BACKEND, settings.AI_GATEWAY_API_KEY = "vercel", "test-gateway-key"
     api.force_authenticate(user=editor)
     response = api.post(
         "/api/admin/blog/ai/",
@@ -574,7 +574,7 @@ def test_the_review_task_runs_without_a_model_call(api, editor, settings, no_thr
 
 
 def test_ai_assist_validates_what_each_task_needs(api, editor, settings, no_throttling):
-    settings.ANTHROPIC_API_KEY = "sk-ant-not-a-real-key"
+    settings.AI_LLM_BACKEND, settings.AI_GATEWAY_API_KEY = "vercel", "test-gateway-key"
     api.force_authenticate(user=editor)
     response = api.post("/api/admin/blog/ai/", {"task": "seo", "title": "x"}, format="json")
     assert response.status_code == 400
@@ -583,14 +583,14 @@ def test_ai_assist_validates_what_each_task_needs(api, editor, settings, no_thro
 
 def test_ai_status_is_honest(api, editor, settings, no_throttling):
     api.force_authenticate(user=editor)
-    settings.ANTHROPIC_API_KEY = ""
+    settings.AI_LLM_BACKEND, settings.AI_GATEWAY_API_KEY = "vercel", ""
     assert api.get("/api/admin/blog/ai/status/").data["enabled"] is False
-    settings.ANTHROPIC_API_KEY = "sk-ant-not-a-real-key"
+    settings.AI_LLM_BACKEND, settings.AI_GATEWAY_API_KEY = "vercel", "test-gateway-key"
     assert api.get("/api/admin/blog/ai/status/").data["enabled"] is True
 
 
 def test_a_student_cannot_spend_the_ai_budget(as_student, settings, no_throttling):
-    settings.ANTHROPIC_API_KEY = "sk-ant-not-a-real-key"
+    settings.AI_LLM_BACKEND, settings.AI_GATEWAY_API_KEY = "vercel", "test-gateway-key"
     response = as_student.post("/api/admin/blog/ai/", {"task": "review", "body": "x"}, format="json")
     assert response.status_code == 403
 
