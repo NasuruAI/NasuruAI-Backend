@@ -24,7 +24,6 @@ is computed from the checks, never by the model:
 
 from __future__ import annotations
 
-import base64
 import re
 from operator import attrgetter
 from typing import Literal
@@ -35,7 +34,7 @@ from pydantic import BaseModel, ConfigDict
 
 from apps.candidates import vault
 from apps.candidates.models import DESTINATIONS
-from apps.core import llm
+from apps.core import document_text, llm
 from apps.ingestion import http as ingest_http
 from apps.sources.models import Fact
 
@@ -103,30 +102,36 @@ _URL = re.compile(r"\b(?:https?://)?(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:/\S
 # ---------------------------------------------------------------------------
 
 
-def _content(check: OfferCheck) -> list[dict]:
-    parts: list[dict] = []
+def _offer_text(check: OfferCheck) -> str:
+    """The offer as text: the text layer of any uploaded file, plus pasted text.
+
+    The file never goes to the model — only its text does, which costs a fraction
+    of the tokens. A photo or scan with no text layer contributes nothing here.
+    """
+    parts: list[str] = []
     if check.file:
-        data = base64.standard_b64encode(vault.read(check.file, check.candidate)).decode("ascii")
-        kind = "document" if check.content_type == "application/pdf" else "image"
-        parts.append(
-            {"type": kind, "source": {"type": "base64", "media_type": check.content_type, "data": data}}
-        )
+        extracted = document_text.extract_text(vault.read(check.file, check.candidate), check.content_type)
+        if extracted.has_text:
+            parts.append(f"<offer>\n{extracted.as_prompt()}\n</offer>")
     if check.text:
-        parts.append({"type": "text", "text": f"<offer>\n{check.text}\n</offer>"})
-    parts.append({"type": "text", "text": "Read this offer and report what it states."})
-    return parts
+        parts.append(f"<offer>\n{check.text}\n</offer>")
+    return "\n\n".join(parts)
 
 
 def read_with_model(check: OfferCheck) -> dict | None:
-    """The model's reading, or ``None`` when no model is configured."""
+    """The model's reading, or ``None`` when no model is configured or there is
+    no readable text (e.g. a photo with no text layer and nothing pasted)."""
     if not llm.is_enabled():
+        return None
+    body = _offer_text(check)
+    if not body.strip():
         return None
     parsed = llm.structured(
         OfferExtract,
         tier="extract",
         purpose=PURPOSE,
         system=SYSTEM_PROMPT,
-        prompt=[{"role": "user", "content": _content(check)}],
+        prompt=f"{body}\n\nRead this offer and report what it states.",
         max_tokens=2000,
         subject=f"candidate:{check.candidate_id}" if check.candidate_id else f"offer-check:{check.pk}",
     )

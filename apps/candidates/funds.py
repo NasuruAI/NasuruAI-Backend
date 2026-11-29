@@ -20,7 +20,6 @@ output is information, not advice, and links to the official guidance.
 
 from __future__ import annotations
 
-import base64
 import statistics
 from datetime import date, timedelta
 from decimal import Decimal
@@ -28,7 +27,8 @@ from decimal import Decimal
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict
 
-from apps.core import llm
+from apps.core import document_text, llm
+from apps.core.llm import LlmPermanentError
 
 PURPOSE = "candidates.read_statement"
 
@@ -63,17 +63,22 @@ SYSTEM_PROMPT = """You read bank statements for Nasuru AI's funds checker. Copy 
 
 
 def read_statement(document, candidate, content: bytes) -> dict:
-    """``content`` is the decrypted file, read (and logged) by the caller."""
-    data = base64.standard_b64encode(content).decode("ascii")
-    kind = "document" if document.content_type == "application/pdf" else "image"
-    block = {"type": kind, "source": {"type": "base64", "media_type": document.content_type, "data": data}}
+    """``content`` is the decrypted file, read (and logged) by the caller.
+
+    The statement's text is pulled out in code first; only the text is sent to the
+    model. A statement with no text layer (a scan or photo) raises a permanent
+    error, which the caller turns into "upload a clearer copy or the bank's PDF".
+    """
+    text = document_text.extract_text(content, document.content_type)
+    if not text.has_text:
+        raise LlmPermanentError(f"No text layer in {document.original_filename!r} ({document.content_type}).")
     parsed = llm.structured(
         Statement,
         tier="extract",
         purpose=PURPOSE,
         system=SYSTEM_PROMPT,
         max_tokens=16000,
-        prompt=[{"role": "user", "content": [block, {"type": "text", "text": "Read this statement."}]}],
+        prompt=f"Read this statement, given as text.\n\n{text.as_prompt()}",
         subject=f"candidate:{candidate.pk}",
     )
     return parsed.model_dump(mode="json")

@@ -19,6 +19,10 @@ Why a shared module rather than each app calling the SDK:
 The model decides nothing that matters. Eligibility, trust scores and factual
 answer fields are computed by code; this module only ever drafts words, extracts
 candidates for a human to confirm, or classifies.
+
+The one production backend is the Vercel AI Gateway (OpenAI-compatible); ``fake``
+is for tests. Documents are turned into text before they reach here (see
+``apps.candidates.document_text``), so every call this module makes is text only.
 """
 
 from __future__ import annotations
@@ -35,23 +39,16 @@ from pydantic import BaseModel, ValidationError
 
 logger = logging.getLogger(__name__)
 
-# The API shipped structured outputs as a beta in the SDK version this project
-# pins (anthropic 0.75): ``output_config.format`` is only on ``client.beta``.
-STRUCTURED_OUTPUTS_BETA = "structured-outputs-2025-11-13"
-
 TIERS = ("extract", "write", "judge")
 
 DEFAULT_MODELS = {
     # Classification and extraction: high volume, short outputs.
-    "extract": "claude-haiku-4-5",
+    "extract": "openai/gpt-4o-mini",
     # Answer drafts, CV bullets, explanations.
-    "write": "claude-sonnet-5",
+    "write": "openai/gpt-4o-mini",
     # Grounding checks and evaluations, where being right matters most.
-    "judge": "claude-opus-5-5",
+    "judge": "openai/gpt-4o-mini",
 }
-
-# Haiku 4.5 rejects ``effort``; the others accept it. None means "don't send".
-DEFAULT_EFFORT = {"extract": None, "write": "medium", "judge": "high"}
 
 
 # ---------------------------------------------------------------------------
@@ -164,12 +161,10 @@ def model_for(tier: str) -> str:
 
 
 def is_enabled() -> bool:
-    backend = getattr(settings, "AI_LLM_BACKEND", "anthropic")
+    backend = getattr(settings, "AI_LLM_BACKEND", "vercel")
     if backend == "fake":
         return True
-    if backend == "vercel":
-        return bool(getattr(settings, "AI_GATEWAY_API_KEY", ""))
-    return bool(getattr(settings, "ANTHROPIC_API_KEY", ""))
+    return bool(getattr(settings, "AI_GATEWAY_API_KEY", ""))
 
 
 def complete(
@@ -220,14 +215,12 @@ def structured[T: BaseModel](
 
 
 def get_backend() -> LlmBackend:
-    backend = getattr(settings, "AI_LLM_BACKEND", "anthropic")
+    backend = getattr(settings, "AI_LLM_BACKEND", "vercel")
     if backend == "fake":
         return FakeLlm.instance()
     if backend == "vercel":
         return VercelBackend()
-    if backend == "anthropic":
-        return AnthropicBackend()
-    raise LlmUnavailable(f"Unknown AI_LLM_BACKEND {backend!r}.")
+    raise LlmUnavailable(f"Unknown AI_LLM_BACKEND {backend!r}; expected 'vercel' or 'fake'.")
 
 
 # ---------------------------------------------------------------------------
@@ -343,106 +336,6 @@ def _record(request: LlmRequest, result: LlmResult | None, error: LlmError | Non
 
 
 # ---------------------------------------------------------------------------
-# Anthropic backend
-# ---------------------------------------------------------------------------
-
-
-class AnthropicBackend:
-    def __init__(self, client=None):
-        self._client = client
-
-    def client(self):
-        if self._client is not None:
-            return self._client
-        key = getattr(settings, "ANTHROPIC_API_KEY", "")
-        if not key:
-            raise LlmUnavailable("ANTHROPIC_API_KEY is not set.")
-        try:
-            import anthropic
-        except ImportError as exc:  # pragma: no cover - declared dependency
-            raise LlmUnavailable("The anthropic package is not installed.") from exc
-        self._client = anthropic.Anthropic(
-            api_key=key,
-            timeout=float(getattr(settings, "AI_LLM_TIMEOUT_SECONDS", 60)),
-            # The job queue owns retries, with jitter and a dead-letter state.
-            # SDK retries on top of that would multiply the attempts silently.
-            max_retries=int(getattr(settings, "AI_LLM_SDK_RETRIES", 0)),
-        )
-        return self._client
-
-    def build_params(self, request: LlmRequest) -> dict:
-        tier = request.tier
-        params: dict[str, Any] = {
-            "model": model_for(tier),
-            "max_tokens": request.max_tokens,
-            # The system prompt is the stable prefix of every call from one
-            # call site, so it is the cache breakpoint.
-            "system": [{"type": "text", "text": request.system, "cache_control": {"type": "ephemeral"}}],
-            "messages": request.messages,
-        }
-        output_config: dict[str, Any] = {}
-        effort = (getattr(settings, "AI_EFFORT", {}) or {}).get(tier, DEFAULT_EFFORT[tier])
-        if effort:
-            output_config["effort"] = effort
-        if request.schema is not None:
-            output_config["format"] = {"type": "json_schema", "schema": json_schema_for(request.schema)}
-            params["betas"] = [STRUCTURED_OUTPUTS_BETA]
-        if output_config:
-            params["output_config"] = output_config
-        return params
-
-    def send(self, request: LlmRequest) -> LlmResult:
-        import anthropic
-
-        params = self.build_params(request)
-        client = self.client()
-        started = time.monotonic()
-        try:
-            # The beta surface carries output_config in this SDK version; it
-            # accepts plain requests too, so one code path serves both.
-            response = client.beta.messages.create(**params)
-        except anthropic.RateLimitError as exc:
-            retry_after = _retry_after(exc)
-            raise LlmTransientError("Rate limited by the model provider.", retry_after) from exc
-        except anthropic.APITimeoutError as exc:
-            raise LlmTransientError("Model request timed out.") from exc
-        except anthropic.APIConnectionError as exc:
-            raise LlmTransientError("Could not reach the model provider.") from exc
-        except anthropic.APIStatusError as exc:
-            if exc.status_code in (408, 409) or exc.status_code >= 500:
-                raise LlmTransientError(f"Provider error {exc.status_code}.") from exc
-            raise LlmPermanentError(f"Provider rejected the request ({exc.status_code}).") from exc
-
-        return self._to_result(request, response, int((time.monotonic() - started) * 1000))
-
-    def _to_result(self, request: LlmRequest, response, latency_ms: int) -> LlmResult:
-        stop_reason = getattr(response, "stop_reason", None)
-        if stop_reason == "refusal":
-            details = getattr(response, "stop_details", None)
-            raise LlmRefused("The model declined this request.", getattr(details, "category", None))
-        if stop_reason == "max_tokens":
-            raise LlmTruncated("The model ran out of output room.")
-
-        text = "".join(block.text for block in response.content if getattr(block, "type", "") == "text")
-        raw_usage = getattr(response, "usage", None)
-        usage = LlmUsage(
-            input_tokens=getattr(raw_usage, "input_tokens", 0) or 0,
-            output_tokens=getattr(raw_usage, "output_tokens", 0) or 0,
-            cache_read_input_tokens=getattr(raw_usage, "cache_read_input_tokens", 0) or 0,
-            cache_creation_input_tokens=getattr(raw_usage, "cache_creation_input_tokens", 0) or 0,
-        )
-        return LlmResult(
-            text=text,
-            model=getattr(response, "model", model_for(request.tier)),
-            tier=request.tier,
-            stop_reason=stop_reason,
-            usage=usage,
-            request_id=getattr(response, "_request_id", None),
-            latency_ms=latency_ms,
-        )
-
-
-# ---------------------------------------------------------------------------
 # Vercel AI Gateway backend (OpenAI-compatible)
 # ---------------------------------------------------------------------------
 
@@ -548,13 +441,6 @@ class VercelBackend:
             request_id=getattr(response, "id", None),
             latency_ms=latency_ms,
         )
-
-
-def _retry_after(exc) -> float | None:
-    try:
-        return float(exc.response.headers.get("retry-after"))
-    except (AttributeError, TypeError, ValueError):
-        return None
 
 
 # ---------------------------------------------------------------------------

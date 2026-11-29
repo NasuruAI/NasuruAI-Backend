@@ -576,14 +576,16 @@ BLOG_AI_MODEL = env("BLOG_AI_MODEL", default="claude-opus-5")
 # --------------------------------------------------------------------------
 # Nasuru AI (docs/nasuru-ai/architecture.md)
 # --------------------------------------------------------------------------
-# "anthropic" | "vercel" | "fake" — "fake" returns scripted responses and
-# never touches the network (tests, and local work without a key).
-AI_LLM_BACKEND = env("AI_LLM_BACKEND", default="anthropic")
-# Call sites name a tier; this maps tiers to models. See apps/core/llm.py.
+# "vercel" | "fake" — the Vercel AI Gateway (OpenAI-compatible) is the one
+# production backend; "fake" returns scripted responses and never touches the
+# network (tests, and local work without a key).
+AI_LLM_BACKEND = env("AI_LLM_BACKEND", default="vercel")
+# Call sites name a tier; this maps tiers to models. Models are gateway IDs in
+# "provider/model" form. See apps/core/llm.py.
 AI_MODELS = {
-    "extract": env("AI_MODEL_EXTRACT", default="claude-haiku-4-5"),
-    "write": env("AI_MODEL_WRITE", default="claude-sonnet-5"),
-    "judge": env("AI_MODEL_JUDGE", default="claude-opus-5-5"),
+    "extract": env("AI_MODEL_EXTRACT", default="openai/gpt-4o-mini"),
+    "write": env("AI_MODEL_WRITE", default="openai/gpt-4o-mini"),
+    "judge": env("AI_MODEL_JUDGE", default="openai/gpt-4o-mini"),
 }
 # Vercel AI Gateway (when AI_LLM_BACKEND="vercel")
 AI_GATEWAY_API_KEY = env("AI_GATEWAY_API_KEY", default="")
