@@ -270,7 +270,7 @@ def test_structural_checks():
 
 
 def test_without_a_model_written_fields_are_left_to_the_candidate(ai_client, candidate, job, settings):
-    settings.AI_LLM_BACKEND, settings.ANTHROPIC_API_KEY = "anthropic", ""
+    settings.AI_LLM_BACKEND, settings.AI_GATEWAY_API_KEY = "vercel", ""
     why = rows(build(ai_client, job))["Why do you want to work at Acme?"]
     assert why["kind"] == "you_answer" and "yourself" in why["guidance"]
 
@@ -443,7 +443,7 @@ def test_a_regenerate_that_cant_write_leaves_the_answer_as_it_was(
     fake_llm.script(write.WRITE_PURPOSE, good_answer(candidate))
     pack = build(ai_client, job)
     why = rows(pack)["Why do you want to work at Acme?"]
-    settings.AI_LLM_BACKEND, settings.ANTHROPIC_API_KEY = "anthropic", ""
+    settings.AI_LLM_BACKEND, settings.AI_GATEWAY_API_KEY = "vercel", ""
     ai_client.post(f"{BASE}/me/answer-packs/{pack['id']}/answers/{why['id']}/regenerate/")
     settle()
     after = Answer.objects.get(pk=why["id"])
