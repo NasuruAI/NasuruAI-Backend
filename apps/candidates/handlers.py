@@ -1,9 +1,10 @@
 """Task kinds for the candidate profile."""
 
-from apps.core.llm import LlmPermanentError, LlmTransientError
+from apps.core.llm import LlmPermanentError, LlmTransientError, LlmUnavailable
 from apps.taskq.registry import task
 
 from . import extraction, services
+from .extraction import UnreadableDocument
 from .models import CandidateDocument, DocumentAccess
 
 
@@ -31,6 +32,20 @@ def extract_document(ctx):
         extracted = ctx.step(
             "extract", lambda: extraction.extract(document, content or b"").model_dump(mode="json")
         )
+    except UnreadableDocument:
+        reason = (
+            "We couldn't find any text to read in this file — it may be a scan or a photo. "
+            "You can add the details yourself in a later step."
+        )
+        ctx.step("failed", lambda: services.mark_extraction_failed(document.pk, reason))
+        return {"outcome": "no_text"}
+    except LlmUnavailable:
+        # No model configured (e.g. a missing gateway key). Retrying will not help
+        # until that is fixed, and we must not leave the document stuck in
+        # "extracting" forever, so mark it failed cleanly here.
+        reason = "Reading documents isn't available right now. Please try again later."
+        ctx.step("failed", lambda: services.mark_extraction_failed(document.pk, reason))
+        return {"outcome": "unavailable"}
     except LlmPermanentError as exc:
         reason = f"We couldn't read this document ({exc.code})."
         ctx.step("failed", lambda: services.mark_extraction_failed(document.pk, reason))

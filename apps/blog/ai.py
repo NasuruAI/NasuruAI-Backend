@@ -1,4 +1,7 @@
-"""Claude-backed drafting help for the editorial team.
+"""Model-backed drafting help for the editorial team.
+
+Runs through the shared gateway client (:mod:`apps.core.llm`, the Vercel AI
+Gateway), the same one the rest of the product uses.
 
 What this module is for: getting a writer from a blank page to a working draft
 faster. What it is deliberately *not* for: publishing. Every function here
@@ -29,46 +32,35 @@ import logging
 import re
 from dataclasses import dataclass, field
 
-from django.conf import settings
 from pydantic import BaseModel, Field
+
+from apps.core import llm
 
 logger = logging.getLogger(__name__)
 
-MODEL = getattr(settings, "BLOG_AI_MODEL", "claude-opus-5")
+# Call sites name a tier; drafting is "write". See apps/core/llm.py.
+_BLOG_TIER = "write"
 
-# Claude Opus 5 takes ``fallbacks="default"`` with this beta, which re-runs a
-# policy-declined request on a fallback model inside the same call. Nothing we
-# ask here is near a policy line, so it is cheap insurance against a writer
-# seeing an unexplained empty response.
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# A full article can take a while to generate. This path is no longer streamed,
+# so give the gateway more than the default timeout before the first byte.
+DRAFT_TIMEOUT_SECONDS = 300
 
 
 class AiUnavailable(RuntimeError):
-    """No API key configured, or the SDK is not installed.
+    """No model configured, or the model declined.
 
     Raised rather than returning empty output, so the API layer can answer with
-    a clear "AI assist is not configured" instead of a blank draft.
+    a clear message instead of a blank draft.
     """
 
 
 def is_enabled() -> bool:
-    if not getattr(settings, "ANTHROPIC_API_KEY", ""):
-        return False
-    try:
-        import anthropic  # noqa: F401
-    except ImportError:
-        return False
-    return True
+    return llm.is_enabled()
 
 
-def _client():
-    if not getattr(settings, "ANTHROPIC_API_KEY", ""):
-        raise AiUnavailable("ANTHROPIC_API_KEY is not set.")
-    try:
-        import anthropic
-    except ImportError as exc:  # pragma: no cover - the dependency is declared
-        raise AiUnavailable("The anthropic package is not installed.") from exc
-    return anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+def model_name() -> str:
+    """The model the composer drafts with, for the status endpoint."""
+    return llm.model_for(_BLOG_TIER)
 
 
 # ---------------------------------------------------------------------------
@@ -185,43 +177,37 @@ class TitleOptions(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def _parse(prompt: str, output_format, *, max_tokens: int = 8000):
-    client = _client()
-    response = client.beta.messages.parse(
-        model=MODEL,
-        max_tokens=max_tokens,
-        betas=[FALLBACK_BETA],
-        fallbacks="default",
-        thinking={"type": "adaptive"},
-        system=house_style(),
-        messages=[{"role": "user", "content": prompt}],
-        output_format=output_format,
-    )
-    if response.stop_reason == "refusal":
-        raise AiUnavailable("The model declined this request. Rephrase the brief.")
-    return response.parsed_output
+def _structured(prompt: str, output_format, *, purpose: str, max_tokens: int = 8000):
+    try:
+        return llm.structured(
+            output_format,
+            tier=_BLOG_TIER,
+            purpose=purpose,
+            system=house_style(),
+            prompt=prompt,
+            max_tokens=max_tokens,
+        )
+    except llm.LlmRefused as exc:
+        raise AiUnavailable("The model declined this request. Rephrase the brief.") from exc
+    except llm.LlmError as exc:
+        raise AiUnavailable("AI assist is unavailable right now. Please try again.") from exc
 
 
-def _stream_text(prompt: str, *, max_tokens: int = 16000) -> str:
-    """Long-form generation.
-
-    Streamed because a full article takes a while to produce and a non-streamed
-    request that long risks a gateway timeout before the first byte.
-    """
-    client = _client()
-    with client.beta.messages.stream(
-        model=MODEL,
-        max_tokens=max_tokens,
-        betas=[FALLBACK_BETA],
-        fallbacks="default",
-        thinking={"type": "adaptive"},
-        system=house_style(),
-        messages=[{"role": "user", "content": prompt}],
-    ) as stream:
-        message = stream.get_final_message()
-    if message.stop_reason == "refusal":
-        raise AiUnavailable("The model declined this request. Rephrase the brief.")
-    return "\n".join(b.text for b in message.content if b.type == "text").strip()
+def _text(prompt: str, *, purpose: str, max_tokens: int = 16000) -> str:
+    """Long-form generation. Not streamed, so it is given a longer timeout."""
+    try:
+        return llm.complete(
+            tier=_BLOG_TIER,
+            purpose=purpose,
+            system=house_style(),
+            prompt=prompt,
+            max_tokens=max_tokens,
+            timeout=DRAFT_TIMEOUT_SECONDS,
+        ).text.strip()
+    except llm.LlmRefused as exc:
+        raise AiUnavailable("The model declined this request. Rephrase the brief.") from exc
+    except llm.LlmError as exc:
+        raise AiUnavailable("AI assist is unavailable right now. Please try again.") from exc
 
 
 def suggest_outline(topic: str, *, audience_note: str = "", must_cover: str = "") -> ArticleOutline:
@@ -235,7 +221,7 @@ def suggest_outline(topic: str, *, audience_note: str = "", must_cover: str = ""
         "writer would be tempted to state as fact here and that we have not "
         "verified - the editor will check or cut each one."
     )
-    return _parse(prompt, ArticleOutline)
+    return _structured(prompt, ArticleOutline, purpose="blog.outline")
 
 
 def write_draft(outline: ArticleOutline, *, words: int = 1100) -> str:
@@ -253,7 +239,7 @@ def write_draft(outline: ArticleOutline, *, words: int = 1100) -> str:
         "a title line - the H1 is handled separately. Do not add a call to "
         "action; that is templated onto the page. Output Markdown only."
     )
-    return _stream_text(prompt)
+    return _text(prompt, purpose="blog.draft")
 
 
 def rewrite(body: str, instruction: str) -> str:
@@ -263,12 +249,12 @@ def rewrite(body: str, instruction: str) -> str:
         "the instruction says otherwise. Output the full revised Markdown, "
         "nothing else.\n\n---\n\n" + body
     )
-    return _stream_text(prompt)
+    return _text(prompt, purpose="blog.rewrite")
 
 
 def suggest_seo(title: str, body: str) -> SeoMetadata:
     prompt = f"Write the search metadata for this article.\n\nTitle: {title}\n\nArticle:\n\n" + body[:20000]
-    return _parse(prompt, SeoMetadata, max_tokens=4000)
+    return _structured(prompt, SeoMetadata, purpose="blog.seo", max_tokens=4000)
 
 
 def suggest_titles(body: str, *, current_title: str = "") -> TitleOptions:
@@ -280,7 +266,7 @@ def suggest_titles(body: str, *, current_title: str = "") -> TitleOptions:
         "No colon-plus-subtitle formula, no numbered listicle framing unless the "
         "article really is a list.\n\n---\n\n" + body[:20000]
     )
-    return _parse(prompt, TitleOptions, max_tokens=3000)
+    return _structured(prompt, TitleOptions, purpose="blog.titles", max_tokens=3000)
 
 
 # ---------------------------------------------------------------------------

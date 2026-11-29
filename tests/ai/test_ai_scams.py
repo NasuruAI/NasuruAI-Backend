@@ -18,7 +18,24 @@ from apps.taskq import api as taskq
 
 pytestmark = pytest.mark.django_db
 BASE = "/api/ai/v1"
-PDF = b"%PDF-1.4\n%%EOF\n"
+
+
+def _text_pdf(text: str) -> bytes:
+    """A real PDF with a text layer, so the in-code text extractor can read it."""
+    import io
+
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, text)
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+# The offer is read from its text layer in code, so the fixture PDF carries text.
+PDF = _text_pdf("Offer of employment from Acme Ltd. We require a CoS fee of 1500 GBP.")
 
 SCAM_TEXT = (
     "Congratulations! You have been selected for a Care Assistant job in London with visa guaranteed. "
@@ -148,7 +165,7 @@ def test_a_licensed_sponsor_writing_from_its_established_domain_looks_genuine(
         "promises": "pass",
     }
     assert data["next_steps"][0]["action"] == "save_to_documents"
-    assert "<offer>" in fake_llm.calls(offers.PURPOSE)[0].messages[0]["content"][0]["text"]
+    assert "<offer>" in fake_llm.calls(offers.PURPOSE)[0].messages[0]["content"]
 
 
 def test_a_young_domain_and_no_licence_make_it_a_scam(candidate_client, rdap, fake_llm):
@@ -232,7 +249,9 @@ def test_an_uploaded_offer_is_read_by_the_model(candidate_client, rdap, fake_llm
     check = OfferCheck.objects.get()
     assert check.file.name.startswith(f"candidates/{check.candidate_id}/offer-checks/")
     assert check.verdict == "scam"
-    assert fake_llm.calls(offers.PURPOSE)[0].messages[0]["content"][0]["type"] == "document"
+    # The uploaded file is read to text in code; only its text reaches the model.
+    content = fake_llm.calls(offers.PURPOSE)[0].messages[0]["content"]
+    assert isinstance(content, str) and "<offer>" in content
 
 
 def test_an_unreadable_upload_fails_with_a_way_forward(candidate_client, rdap, fake_llm):

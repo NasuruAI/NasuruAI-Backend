@@ -824,7 +824,7 @@ class AiAssistView(APIView):
             return Response(
                 {
                     "detail": "AI assist is not configured on this environment. "
-                    "Set ANTHROPIC_API_KEY to enable it.",
+                    "Set AI_GATEWAY_API_KEY to enable it.",
                     "code": "ai_not_configured",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -889,4 +889,4 @@ class AiStatusView(APIView):
 
     @extend_schema(responses={200: OpenApiResponse(description="AI assist availability.")})
     def get(self, request):
-        return Response({"enabled": ai.is_enabled(), "model": ai.MODEL if ai.is_enabled() else ""})
+        return Response({"enabled": ai.is_enabled(), "model": ai.model_name() if ai.is_enabled() else ""})

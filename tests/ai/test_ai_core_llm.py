@@ -2,8 +2,8 @@
 
 from types import SimpleNamespace
 
-import anthropic
-import httpx2
+import httpx
+import openai
 import pytest
 from pydantic import BaseModel
 
@@ -106,103 +106,101 @@ def test_free_form_maps_are_refused_at_build_time():
         llm.json_schema_for(Mapping)
 
 
-# --- Anthropic backend, without the network ---------------------------------
+# --- Vercel AI Gateway backend (OpenAI-compatible), without the network ------
 
 
 def _request(tier="write", schema=None):
     return llm.LlmRequest(
-        tier=tier, purpose="p", system="stable prompt", messages=[], max_tokens=100, schema=schema
+        tier=tier,
+        purpose="p",
+        system="stable prompt",
+        messages=[{"role": "user", "content": "hi"}],
+        max_tokens=100,
+        schema=schema,
     )
 
 
-def test_the_system_prompt_is_the_cache_breakpoint():
-    params = llm.AnthropicBackend(client=object()).build_params(_request())
-    assert params["system"][0]["cache_control"] == {"type": "ephemeral"}
+def test_the_system_prompt_is_prepended_as_a_message():
+    params = llm.VercelBackend(client=object()).build_params(_request())
+    assert params["messages"][0] == {"role": "system", "content": "stable prompt"}
+    assert params["messages"][1] == {"role": "user", "content": "hi"}
+    assert params["model"] == llm.model_for("write")
 
 
-def test_haiku_tier_sends_no_effort_and_plain_calls_send_no_beta():
-    params = llm.AnthropicBackend(client=object()).build_params(_request(tier="extract"))
-    assert "output_config" not in params
-    assert "betas" not in params
+def test_a_plain_call_sends_no_response_format():
+    params = llm.VercelBackend(client=object()).build_params(_request(tier="extract"))
+    assert "response_format" not in params
 
 
 def test_a_schema_turns_on_structured_outputs():
-    params = llm.AnthropicBackend(client=object()).build_params(_request(schema=Verdict))
-    assert params["betas"] == [llm.STRUCTURED_OUTPUTS_BETA]
-    assert params["output_config"]["format"]["type"] == "json_schema"
-    assert params["output_config"]["effort"] == "medium"
+    params = llm.VercelBackend(client=object()).build_params(_request(schema=Verdict))
+    fmt = params["response_format"]
+    assert fmt["type"] == "json_schema"
+    assert fmt["json_schema"]["strict"] is True
+    assert fmt["json_schema"]["schema"]["additionalProperties"] is False
 
 
-def _response(stop_reason="end_turn", text="hello", category=None):
+def _response(finish_reason="stop", text="hello"):
+    choice = SimpleNamespace(finish_reason=finish_reason, message=SimpleNamespace(content=text))
     return SimpleNamespace(
-        stop_reason=stop_reason,
-        stop_details=SimpleNamespace(category=category) if category else None,
-        content=[SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=text)],
-        usage=SimpleNamespace(
-            input_tokens=10, output_tokens=5, cache_read_input_tokens=7, cache_creation_input_tokens=0
-        ),
-        model="claude-sonnet-5",
-        _request_id="req_1",
+        choices=[choice],
+        usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),
+        model="openai/gpt-4o-mini",
+        id="req_1",
     )
 
 
 def test_text_and_usage_are_read_from_the_response():
-    result = llm.AnthropicBackend(client=object())._to_result(_request(), _response(), 12)
-    assert result.text == "hello"  # the thinking block is skipped
-    assert result.usage.cache_read_input_tokens == 7
+    result = llm.VercelBackend(client=object())._to_result(_request(), _response(), 12)
+    assert result.text == "hello"
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (10, 5)
     assert result.request_id == "req_1"
 
 
-def test_a_refusal_is_permanent_and_keeps_its_category():
+def test_a_refusal_is_permanent():
     with pytest.raises(llm.LlmRefused) as info:
-        llm.AnthropicBackend(client=object())._to_result(
-            _request(), _response("refusal", category="cyber"), 1
-        )
-    assert info.value.category == "cyber"
+        llm.VercelBackend(client=object())._to_result(_request(), _response("refusal"), 1)
     assert isinstance(info.value, llm.LlmPermanentError)
 
 
-def test_hitting_max_tokens_is_transient():
+def test_hitting_the_length_limit_is_transient():
     with pytest.raises(llm.LlmTruncated):
-        llm.AnthropicBackend(client=object())._to_result(_request(), _response("max_tokens"), 1)
+        llm.VercelBackend(client=object())._to_result(_request(), _response("length"), 1)
 
 
 class _RaisingClient:
     def __init__(self, exc):
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._raise))
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._raise))
         self._exc = exc
 
     def _raise(self, **kwargs):
         raise self._exc
 
 
-def _status_error(cls, status, headers=None):
-    # anthropic 1.x speaks httpx2, the maintained fork of httpx the SDK now uses.
-    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
-    return cls("error", response=httpx2.Response(status, request=request, headers=headers or {}), body=None)
+def _status_error(cls, status):
+    request = httpx.Request("POST", "https://ai-gateway.vercel.sh/v1/chat/completions")
+    return cls("error", response=httpx.Response(status, request=request), body=None)
 
 
 @pytest.mark.parametrize(
     ("exc", "expected"),
     [
-        (_status_error(anthropic.RateLimitError, 429, {"retry-after": "7"}), llm.LlmTransientError),
-        (_status_error(anthropic.InternalServerError, 529), llm.LlmTransientError),
-        (_status_error(anthropic.BadRequestError, 400), llm.LlmPermanentError),
-        (_status_error(anthropic.AuthenticationError, 401), llm.LlmPermanentError),
-        (anthropic.APIConnectionError(request=httpx2.Request("POST", "https://x")), llm.LlmTransientError),
+        (_status_error(openai.RateLimitError, 429), llm.LlmTransientError),
+        (_status_error(openai.InternalServerError, 500), llm.LlmTransientError),
+        (_status_error(openai.BadRequestError, 400), llm.LlmPermanentError),
+        (_status_error(openai.PermissionDeniedError, 403), llm.LlmPermanentError),
+        (openai.APIConnectionError(request=httpx.Request("POST", "https://x")), llm.LlmTransientError),
     ],
 )
 def test_provider_errors_are_classified_for_the_job_queue(exc, expected):
-    backend = llm.AnthropicBackend(client=_RaisingClient(exc))
-    with pytest.raises(expected) as info:
+    backend = llm.VercelBackend(client=_RaisingClient(exc))
+    with pytest.raises(expected):
         backend.send(_request())
-    if isinstance(exc, anthropic.RateLimitError):
-        assert info.value.retry_after == 7
 
 
 def test_no_key_means_unavailable(settings):
-    settings.AI_LLM_BACKEND = "anthropic"
-    settings.ANTHROPIC_API_KEY = ""
+    settings.AI_LLM_BACKEND = "vercel"
+    settings.AI_GATEWAY_API_KEY = ""
     assert llm.is_enabled() is False
     with pytest.raises(llm.LlmUnavailable):
         llm.complete(tier="write", purpose="x", system="s", prompt="p")

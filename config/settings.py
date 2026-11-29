@@ -567,23 +567,24 @@ ACCESS_FEE_CURRENCY = env.str("ACCESS_FEE_CURRENCY", default="NGN")
 # --------------------------------------------------------------------------
 # Blog and SEO
 # --------------------------------------------------------------------------
-# AI drafting is optional. Without a key the composer still works — it simply
-# has no assist, and /api/admin/blog/ai/ reports that plainly instead of
-# failing mid-request.
-ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY", default="")
-BLOG_AI_MODEL = env("BLOG_AI_MODEL", default="claude-opus-5")
+# Blog AI drafting runs through the shared gateway client (apps.core.llm), the
+# same AI_LLM_BACKEND / AI_GATEWAY_API_KEY as the rest of the product. Without a
+# key the composer still works — it simply has no assist, and /api/admin/blog/ai/
+# reports that plainly instead of failing mid-request.
 
 # --------------------------------------------------------------------------
 # Nasuru AI (docs/nasuru-ai/architecture.md)
 # --------------------------------------------------------------------------
-# "anthropic" | "vercel" | "fake" — "fake" returns scripted responses and
-# never touches the network (tests, and local work without a key).
-AI_LLM_BACKEND = env("AI_LLM_BACKEND", default="anthropic")
-# Call sites name a tier; this maps tiers to models. See apps/core/llm.py.
+# "vercel" | "fake" — the Vercel AI Gateway (OpenAI-compatible) is the one
+# production backend; "fake" returns scripted responses and never touches the
+# network (tests, and local work without a key).
+AI_LLM_BACKEND = env("AI_LLM_BACKEND", default="vercel")
+# Call sites name a tier; this maps tiers to models. Models are gateway IDs in
+# "provider/model" form. See apps/core/llm.py.
 AI_MODELS = {
-    "extract": env("AI_MODEL_EXTRACT", default="claude-haiku-4-5"),
-    "write": env("AI_MODEL_WRITE", default="claude-sonnet-5"),
-    "judge": env("AI_MODEL_JUDGE", default="claude-opus-5-5"),
+    "extract": env("AI_MODEL_EXTRACT", default="openai/gpt-4o-mini"),
+    "write": env("AI_MODEL_WRITE", default="openai/gpt-4o-mini"),
+    "judge": env("AI_MODEL_JUDGE", default="openai/gpt-4o-mini"),
 }
 # Vercel AI Gateway (when AI_LLM_BACKEND="vercel")
 AI_GATEWAY_API_KEY = env("AI_GATEWAY_API_KEY", default="")

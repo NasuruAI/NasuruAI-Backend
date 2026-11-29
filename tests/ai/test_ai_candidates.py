@@ -23,7 +23,26 @@ from apps.taskq.models import ClockTimestamp, TaskRun
 
 pytestmark = pytest.mark.django_db
 
-PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"
+
+def _text_pdf(text: str) -> bytes:
+    """A real PDF with a text layer, so the in-code text extractor can read it."""
+    import io
+
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, text)
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+# Extraction now reads the text layer in code and sends only the text, so the
+# fixture PDF must carry real text (the old empty %PDF stub has none).
+PDF = _text_pdf("Chidinma Okafor. Data Analyst at Paystack, Lagos. BSc Statistics, Unilag.")
+PDF2 = _text_pdf("Second file. Data Analyst at Paystack. BSc Statistics, Second Class Upper.")
+# A PNG has no text layer; it stands in for a photo/scan the code cannot read.
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
 
@@ -186,20 +205,29 @@ def test_extraction_creates_unconfirmed_facts_with_their_evidence(candidate, fak
 
     request = fake_llm.calls("candidates.extract_document")[0]
     assert request.tier == "extract"
-    blocks = request.messages[0]["content"]
-    assert blocks[0]["type"] == "document"
-    assert blocks[0]["source"]["media_type"] == "application/pdf"
+    # The file never reaches the model: only its text layer, with page markers.
+    content = request.messages[0]["content"]
+    assert isinstance(content, str)
+    assert "[Page 1]" in content
+    assert "Paystack" in content  # read from the PDF's own text layer
 
 
-def test_an_image_is_sent_as_an_image_block(candidate, fake_llm):
-    add_and_extract(candidate, fake_llm, content=PNG, kind="degree_certificate")
-    block = fake_llm.calls()[0].messages[0]["content"][0]
-    assert (block["type"], block["source"]["media_type"]) == ("image", "image/png")
+def test_an_image_without_a_text_layer_is_not_sent_to_the_model(candidate, fake_llm):
+    # A photo/scan has no text layer, so there is nothing to extract in code and
+    # we never pay to send the file. It is marked failed with a manual-entry hint.
+    added = services.add_document(
+        candidate, upload(PNG, "certificate.png"), "degree_certificate", owner=candidate.user
+    )
+    taskq.drain()
+    added.document.refresh_from_db()
+    assert added.document.status == CandidateDocument.Status.FAILED
+    assert "add the details yourself" in added.document.extraction_error
+    assert fake_llm.requests == []
 
 
 def test_facts_already_known_from_another_document_are_not_duplicated(candidate, fake_llm):
     add_and_extract(candidate, fake_llm)
-    add_and_extract(candidate, fake_llm, content=PDF + b"second file")
+    add_and_extract(candidate, fake_llm, content=PDF2)
     assert candidate.facts.filter(kind="work").count() == 1
     assert candidate.facts.filter(kind="skill").count() == 2
 
@@ -233,6 +261,20 @@ def test_an_unreadable_document_is_marked_failed_not_retried_forever(candidate, 
     added.document.refresh_from_db()
     assert added.document.status == CandidateDocument.Status.FAILED
     assert TaskRun.objects.get(pk=added.task_id).result == {"outcome": "failed"}
+
+
+def test_a_missing_model_key_marks_the_document_failed_not_stuck(candidate, fake_llm):
+    # Without a configured model the backend raises LlmUnavailable. The document
+    # must be marked failed, not left stuck in "extracting" forever (the bug that
+    # left uploads unreadable while the gateway key was blank).
+    from apps.core.llm import LlmUnavailable
+
+    fake_llm.script("candidates.extract_document", LlmUnavailable("no gateway key"))
+    added = services.add_document(candidate, upload(), "cv")
+    taskq.drain()
+    added.document.refresh_from_db()
+    assert added.document.status == CandidateDocument.Status.FAILED
+    assert TaskRun.objects.get(pk=added.task_id).state == TaskRun.State.SUCCEEDED
 
 
 def test_a_provider_outage_retries_then_gives_up_gracefully(candidate, fake_llm):

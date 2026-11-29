@@ -64,6 +64,10 @@ dependencies = [
     # install, which WeasyPrint would need on Windows and in the image.
     "python-docx==1.2.0",
     "reportlab==5.1.0",
+    # Pull the text layer out of uploaded PDFs in code, so only text (not the
+    # whole file, which costs far more tokens) is ever sent to the model for
+    # extraction. Pure Python: no system libraries in the image.
+    "pypdf==7.2.0",
 ]
 
 [dependency-groups]
