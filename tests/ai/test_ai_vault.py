@@ -3,6 +3,7 @@ resumable uploads and the funds checker."""
 
 import base64
 import hashlib
+import io
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -22,7 +23,23 @@ from apps.sources.models import Fact, FxRate, Source
 
 pytestmark = pytest.mark.django_db
 BASE = "/api/ai/v1/me"
-PDF = b"%PDF-1.4\n" + b"statement " * 400 + b"\n%%EOF\n"
+
+
+def _text_pdf(text: str) -> bytes:
+    """A real PDF with a text layer, so the in-code text extractor can read it."""
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, text)
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+# A statement-like PDF with a real text layer; the funds checker reads its text
+# in code before the (faked) model call.
+PDF = _text_pdf("Bank statement. Opening balance 500000. Closing balance 1200000. " * 8)
 
 
 @pytest.fixture

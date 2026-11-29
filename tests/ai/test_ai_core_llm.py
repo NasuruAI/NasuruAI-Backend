@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import openai
 import pytest
 from pydantic import BaseModel
@@ -178,8 +178,8 @@ class _RaisingClient:
 
 
 def _status_error(cls, status):
-    request = httpx.Request("POST", "https://ai-gateway.vercel.sh/v1/chat/completions")
-    return cls("error", response=httpx.Response(status, request=request), body=None)
+    request = httpx2.Request("POST", "https://ai-gateway.vercel.sh/v1/chat/completions")
+    return cls("error", response=httpx2.Response(status, request=request), body=None)
 
 
 @pytest.mark.parametrize(
@@ -189,7 +189,7 @@ def _status_error(cls, status):
         (_status_error(openai.InternalServerError, 500), llm.LlmTransientError),
         (_status_error(openai.BadRequestError, 400), llm.LlmPermanentError),
         (_status_error(openai.PermissionDeniedError, 403), llm.LlmPermanentError),
-        (openai.APIConnectionError(request=httpx.Request("POST", "https://x")), llm.LlmTransientError),
+        (openai.APIConnectionError(request=httpx2.Request("POST", "https://x")), llm.LlmTransientError),
     ],
 )
 def test_provider_errors_are_classified_for_the_job_queue(exc, expected):

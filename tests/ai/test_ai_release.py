@@ -27,6 +27,18 @@ pytestmark = pytest.mark.django_db
 AI = "/api/ai/v1/"
 
 
+def _text_pdf(text: str) -> bytes:
+    """A real PDF with a text layer, so the in-code text extractor can read it."""
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, text)
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
 # --- The contract ------------------------------------------------------------------------------
 
 
@@ -156,7 +168,12 @@ def test_a_candidate_journey_from_cv_to_data_export(
     fake_llm.script("candidates.extract_document", EXTRACTED)
     uploaded = ai_client.post(
         f"{AI}me/documents/",
-        {"file": SimpleUploadedFile("cv.pdf", b"%PDF-1.4 cv"), "kind": "cv"},
+        {
+            "file": SimpleUploadedFile(
+                "cv.pdf", _text_pdf("Ada Obi. Data Analyst at Paystack. BSc Statistics. Python, SQL.")
+            ),
+            "kind": "cv",
+        },
         format="multipart",
     )
     assert ok(uploaded, 202)[0]
