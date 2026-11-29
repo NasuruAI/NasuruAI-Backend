@@ -29,7 +29,7 @@ dependencies = [
     # and Telegram Bot API notification channels.
     "requests==2.34.2",
     # Vercel AI Gateway (OpenAI-compatible)
-    "openai==1.97.1",
+    "openai==3.46.0",
     # Playwright for JavaScript-heavy sites (WAF bypass, make-it-in-germany.com, etc.)
     "playwright==1.65.2",
     # --- Storage: Cloudflare R2 ---
@@ -50,7 +50,7 @@ dependencies = [
     # Claude drafts outlines, bodies and search metadata for the editorial
     # team. Optional at runtime: without ANTHROPIC_API_KEY the composer still
     # works, it just has no assist.
-    "anthropic==1.11.0",
+    "anthropic==2.6.0",
     # --- Security / ops ---
     "cryptography==50.0.2",           # gateway key encryption at rest
     "django-ratelimit==4.1.0",
@@ -72,12 +72,12 @@ dev = [
     "pytest==9.2.0",
     "pytest-django==4.14.0",
     "factory-boy==3.3.3",
-    "ruff==0.17.3",
+    "ruff==0.17.6",
     "pytest-cov==7.1.0",              # coverage gate in CI
     # Type checking: run by the pre-commit hook and CI.
     "mypy==2.3.1",
     "django-stubs[compatible-mypy]==6.1.2",
-    "djangorestframework-stubs[compatible-mypy]==3.18.1",
+    "djangorestframework-stubs[compatible-mypy]==3.18.2",
     "pre-commit==4.7.0",              # runs lint and mypy on every commit
 ]
 
