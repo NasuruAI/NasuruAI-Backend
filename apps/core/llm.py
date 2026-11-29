@@ -142,6 +142,9 @@ class LlmRequest:
     max_tokens: int
     schema: type[BaseModel] | None = None
     subject: str = ""
+    # Per-call override of AI_LLM_TIMEOUT_SECONDS, in seconds. Long-form calls
+    # (a full article draft) need more than the default before the first byte.
+    timeout: float | None = None
 
 
 class LlmBackend(Protocol):
@@ -175,6 +178,7 @@ def complete(
     prompt: str | list[dict],
     max_tokens: int = 4000,
     subject: str = "",
+    timeout: float | None = None,
 ) -> LlmResult:
     """Free-text completion. ``purpose`` names the call site for the ledger."""
     return _run(
@@ -185,6 +189,7 @@ def complete(
             messages=_as_messages(prompt),
             max_tokens=max_tokens,
             subject=subject,
+            timeout=timeout,
         )
     )
 
@@ -198,6 +203,7 @@ def structured[T: BaseModel](
     prompt: str | list[dict],
     max_tokens: int = 4000,
     subject: str = "",
+    timeout: float | None = None,
 ) -> T:
     """Completion constrained to ``schema``. Returns a validated instance."""
     result = _run(
@@ -209,6 +215,7 @@ def structured[T: BaseModel](
             max_tokens=max_tokens,
             schema=schema,
             subject=subject,
+            timeout=timeout,
         )
     )
     return result.parsed
@@ -391,6 +398,9 @@ class VercelBackend:
                     "strict": True,
                 },
             }
+        if request.timeout is not None:
+            # Per-request override of the client's default timeout.
+            params["timeout"] = request.timeout
         return params
 
     def send(self, request: LlmRequest) -> LlmResult:

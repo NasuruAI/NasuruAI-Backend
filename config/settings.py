@@ -567,11 +567,10 @@ ACCESS_FEE_CURRENCY = env.str("ACCESS_FEE_CURRENCY", default="NGN")
 # --------------------------------------------------------------------------
 # Blog and SEO
 # --------------------------------------------------------------------------
-# AI drafting is optional. Without a key the composer still works — it simply
-# has no assist, and /api/admin/blog/ai/ reports that plainly instead of
-# failing mid-request.
-ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY", default="")
-BLOG_AI_MODEL = env("BLOG_AI_MODEL", default="claude-opus-5")
+# Blog AI drafting runs through the shared gateway client (apps.core.llm), the
+# same AI_LLM_BACKEND / AI_GATEWAY_API_KEY as the rest of the product. Without a
+# key the composer still works — it simply has no assist, and /api/admin/blog/ai/
+# reports that plainly instead of failing mid-request.
 
 # --------------------------------------------------------------------------
 # Nasuru AI (docs/nasuru-ai/architecture.md)
