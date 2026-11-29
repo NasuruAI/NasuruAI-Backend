@@ -12,15 +12,15 @@ dependencies = [
     "Django==5.2.17",
     "djangorestframework==3.18.3",
     "django-environ==0.14.0",
-    "psycopg[binary]==3.3.6",
+    "psycopg[binary]==3.3.9",
     "django-cors-headers==4.9.0",
     # --- Auth ---
     "djangorestframework-simplejwt==5.5.1",
     "django-otp==1.7.5",              # TOTP for staff and the Django admin
     "qrcode==8.2",                    # TOTP enrolment QR codes
-    "phonenumbers==9.0.42",           # phone sign-up: one E.164 number however it is typed
+    "phonenumbers==9.0.43",           # phone sign-up: one E.164 number however it is typed
     # --- Async / queue ---
-    "celery==5.6.3",
+    "celery==5.7.0",
     "redis==8.1.0",
     "django-celery-beat==2.9.0",      # periodic reconciliation jobs
     "django-celery-results==2.6.0",
@@ -29,27 +29,28 @@ dependencies = [
     # and Telegram Bot API notification channels.
     "requests==2.34.2",
     # Vercel AI Gateway (OpenAI-compatible)
-    "openai==1.97.1",
+    "openai==3.46.0",
     # Playwright for JavaScript-heavy sites (WAF bypass, make-it-in-germany.com, etc.)
-    "playwright==1.64.1",
+    "playwright==1.65.2",
     # --- Storage: Cloudflare R2 ---
     # R2 exposes the S3 API, so these are how Django reaches it. There is no
     # AWS dependency and no AWS account involved — the S3 protocol is simply
     # what R2 speaks, and no non-S3 client for it exists.
     "django-storages[s3]==1.14.6",
-    "boto3==1.43.122",
+    "boto3==1.44.7",
     "Pillow==13.0.0",                 # school logos / image uploads
     # --- Blog ---
     # Post bodies are authored in Markdown and rendered server-side, so the
     # published HTML is produced once, by one code path, and sanitised before
     # it is ever stored — the frontend never trusts a body it did not get from
     # this pipeline.
-    "markdown-it-py==4.2.0",
+    "markdown-it-py==4.3.0",
     "linkify-it-py==2.2.0",          # turns a pasted bare URL into a link
-    "nh3==0.3.7",                    # Ammonia bindings: HTML sanitiser
+    "nh3==0.3.8",                    # Ammonia bindings: HTML sanitiser
     # Claude drafts outlines, bodies and search metadata for the editorial
     # team. Optional at runtime: without ANTHROPIC_API_KEY the composer still
     # works, it just has no assist.
+    "anthropic==2.6.0",
     # --- Security / ops ---
     "cryptography==50.0.2",           # gateway key encryption at rest
     "django-ratelimit==4.1.0",
@@ -57,7 +58,7 @@ dependencies = [
     "drf-spectacular==0.30.0",        # OpenAPI schema for the Next.js client
     "gunicorn==26.2.0",
     "whitenoise==6.12.0",
-    "sentry-sdk==2.73.0",
+    "sentry-sdk==2.75.0",
     "pgvector==0.5.1",                # vector similarity for job fit (B9)
     # CVs and cover letters (B12). Both pure Python: no system libraries to
     # install, which WeasyPrint would need on Windows and in the image.
@@ -75,12 +76,12 @@ dev = [
     "pytest==9.2.0",
     "pytest-django==4.14.0",
     "factory-boy==3.3.3",
-    "ruff==0.17.3",
+    "ruff==0.17.6",
     "pytest-cov==7.1.0",              # coverage gate in CI
     # Type checking: run by the pre-commit hook and CI.
     "mypy==2.3.1",
     "django-stubs[compatible-mypy]==6.1.2",
-    "djangorestframework-stubs[compatible-mypy]==3.18.1",
+    "djangorestframework-stubs[compatible-mypy]==3.18.2",
     "pre-commit==4.7.0",              # runs lint and mypy on every commit
 ]
 
