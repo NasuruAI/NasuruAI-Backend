@@ -68,6 +68,11 @@ dependencies = [
     # whole file, which costs far more tokens) is ever sent to the model for
     # extraction. Pure Python: no system libraries in the image.
     "pypdf==7.2.0",
+    # kombu (Celery's broker library) imports packaging at runtime but does not
+    # declare it. Without this explicit pin it is only a dev-group transitive, so
+    # the --no-dev production image omits it and the celery worker/beat crash on
+    # start with "No module named 'packaging'".
+    "packaging==26.4",
 ]
 
 [dependency-groups]
