@@ -27,8 +27,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# libpq for psycopg, build tools only while installing.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# libpq for psycopg, build tools only while installing. Upgrade first so base
+# image packages (e.g. libzstd1) carry the latest Debian security fixes the
+# vulnerability scan checks for, not just whatever the base image shipped with.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
         build-essential libpq-dev curl \
     && rm -rf /var/lib/apt/lists/*
 
