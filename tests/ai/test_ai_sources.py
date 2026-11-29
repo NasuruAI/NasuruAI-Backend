@@ -1,7 +1,9 @@
 """apps.sources — normalisation, polite fetching, the freshness workflow and FX."""
 
+import json
 from datetime import date, timedelta
 from decimal import Decimal
+from urllib.parse import quote
 
 import pytest
 from django.core.management import call_command
@@ -185,6 +187,56 @@ def test_a_waf_host_error_status_is_not_stored_as_content(web, monkeypatch):
     with pytest.raises(fetch.FetchFailed) as info:
         fetch.fetch(WAF_URL)
     assert info.value.status == 403
+
+
+def test_is_suspect_content_flags_challenges_and_empties_not_short_content():
+    assert normalize.is_suspect_content("")
+    assert normalize.is_suspect_content("   \n ")
+    assert normalize.is_suspect_content("Secure access verification. Verifying your browser.")
+    assert normalize.is_suspect_content("Just a moment... Cloudflare is checking your browser")
+    # Normalisation strips boilerplate, so real content can be very short.
+    assert not normalize.is_suspect_content("Salary £41,700")
+
+
+def test_a_challenge_page_is_never_stored_as_a_source_s_content(web, source):
+    # A 200 whose body is a bot-wall must not become the source's text or a
+    # baseline — it would poison the grounded Q&A — but it must be flagged.
+    outcome = services.record_fetch(
+        source.pk,
+        text="Secure access verification. You are accessing this site. Please wait.",
+        content_hash="deadbeef",
+    )
+    assert outcome == Source.Status.BLOCKED
+    source.refresh_from_db()
+    assert source.normalized_text == "" and source.content_hash == ""
+    assert source.review_items.filter(kind=ReviewItem.Kind.ROBOTS_BLOCKED).exists()
+
+
+def _wayback(url: str, *, snapshot_body: str, timestamp: str = "20260615000000"):
+    """Point the fake internet at an Internet Archive snapshot of ``url``."""
+    available = "https://archive.org/wayback/available?url=" + quote(url, safe="")
+    snapshot_url = f"http://web.archive.org/web/{timestamp}/{url}"
+    raw_url = f"https://web.archive.org/web/{timestamp}id_/{url}"
+    payload = {
+        "archived_snapshots": {"closest": {"available": True, "url": snapshot_url, "timestamp": timestamp}}
+    }
+    return {available: (200, json.dumps(payload)), raw_url: (200, snapshot_body)}
+
+
+def test_a_bot_wall_page_falls_back_to_the_internet_archive(web):
+    # The live page is a Radware challenge; the real content lives in the archive.
+    web[URL] = (200, "Secure access verification. Verifying your browser before proceeding.")
+    web.update(_wayback(URL, snapshot_body=page("<h1>Skilled Worker</h1><p>Earn £41,700.</p>")))
+    result = fetch.fetch(URL)
+    assert "Skilled Worker" in result.text
+    assert "Secure access verification" not in result.text
+
+
+def test_without_a_usable_archive_a_bot_wall_is_blocked_not_stored(web):
+    web[URL] = (200, "Secure access verification. Verifying your browser before proceeding.")
+    # No archive entries set, so the availability lookup 404s.
+    with pytest.raises(fetch.FetchBlocked):
+        fetch.fetch(URL)
 
 
 # --- The freshness workflow ------------------------------------------------------

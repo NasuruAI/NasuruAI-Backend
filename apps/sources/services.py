@@ -28,6 +28,7 @@ from apps.core import audit
 from apps.taskq import api as taskq
 
 from .models import FreshnessLog, ReviewItem, Source, SourcedModel
+from .normalize import is_suspect_content
 
 logger = logging.getLogger(__name__)
 
@@ -86,8 +87,17 @@ def has_open_change(source: Source) -> bool:
 
 @transaction.atomic
 def record_fetch(source_id, *, text: str, content_hash: str, etag: str = "", last_modified: str = "") -> str:
-    """Record a successful fetch. Returns baseline | unchanged | changed."""
+    """Record a successful fetch. Returns baseline | unchanged | changed | blocked."""
     source = Source.objects.select_for_update().get(pk=source_id)
+    if is_suspect_content(text):
+        # A 200 whose body has no usable content — a WAF challenge or an empty
+        # page. Never store it (it would poison the grounded Q&A) or overwrite
+        # good content; count it as blocked so a researcher is asked.
+        return record_failure(
+            source_id,
+            "Fetched page was a bot-protection or empty page, not the real document.",
+            blocked=True,
+        )
     now = timezone.now()
     source.last_fetched_at = now
     source.consecutive_failures = 0

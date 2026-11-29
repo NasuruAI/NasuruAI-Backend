@@ -166,3 +166,35 @@ def normalize(content: str, content_type: str) -> str:
 
 def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# Phrases that mark a body as a WAF/bot-protection interstitial rather than the
+# real document (Radware, Cloudflare, DDoS-Guard and the like). A body carrying
+# one of these — or an empty extraction — must never become a source's text: it
+# would poison the grounded Q&A, which could then only answer "not in sources".
+# We do NOT reject on length: normalisation strips boilerplate, so a legitimate
+# page can come out very short ("Salary £41,700"), and that is still real content.
+_CHALLENGE_MARKERS = (
+    "secure access verification",
+    "verifying your browser",
+    "checking your browser",
+    "just a moment...",
+    "are you a human",
+    "radware",
+    "cloudflare",
+    "ddos protection",
+    "ddos-guard",
+    "attention required",
+    "captcha",
+    "bot detection",
+    "access denied",
+)
+
+
+def is_suspect_content(text: str) -> bool:
+    """True when a normalised body is a bot-protection challenge or empty, not content."""
+    stripped = (text or "").strip()
+    if not stripped:
+        return True
+    lowered = stripped.lower()
+    return any(marker in lowered for marker in _CHALLENGE_MARKERS)
