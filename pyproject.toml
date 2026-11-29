@@ -22,10 +22,6 @@ dependencies = [
     # --- Async / queue ---
     "celery==5.7.0",
     "redis==8.2.0",
-    "phonenumbers==9.0.43",           # phone sign-up: one E.164 number however it is typed
-    # --- Async / queue ---
-    "celery==5.7.0",
-    "redis==8.1.0",
     "django-celery-beat==2.9.0",      # periodic reconciliation jobs
     "django-celery-results==2.6.0",
     # --- HTTP ---
@@ -42,7 +38,6 @@ dependencies = [
     # what R2 speaks, and no non-S3 client for it exists.
     "django-storages[s3]==1.14.6",
     "boto3==1.44.12",
-    "boto3==1.44.7",
     "Pillow==13.0.0",                 # school logos / image uploads
     # --- Blog ---
     # Post bodies are authored in Markdown and rendered server-side, so the
@@ -69,7 +64,6 @@ dependencies = [
     # install, which WeasyPrint would need on Windows and in the image.
     "python-docx==1.2.0",
     "reportlab==5.1.2",
-    "reportlab==5.1.0",
     # Pull the text layer out of uploaded PDFs in code, so only text (not the
     # whole file, which costs far more tokens) is ever sent to the model for
     # extraction. Pure Python: no system libraries in the image.
