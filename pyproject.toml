@@ -29,7 +29,7 @@ dependencies = [
     # and Telegram Bot API notification channels.
     "requests==2.34.2",
     # Vercel AI Gateway (OpenAI-compatible)
-    "openai==3.59.0",
+    "openai==3.60.0",
     # Playwright for JavaScript-heavy sites (WAF bypass, make-it-in-germany.com, etc.)
     "playwright==1.65.2",
     # --- Storage: Cloudflare R2 ---
