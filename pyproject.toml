@@ -58,7 +58,7 @@ dependencies = [
     "drf-spectacular==0.30.0",        # OpenAPI schema for the Next.js client
     "gunicorn==26.2.0",
     "whitenoise==6.12.0",
-    "sentry-sdk==2.75.0",
+    "sentry-sdk==3.0.1",
     "pgvector==0.5.1",                # vector similarity for job fit (B9)
     # CVs and cover letters (B12). Both pure Python: no system libraries to
     # install, which WeasyPrint would need on Windows and in the image.
