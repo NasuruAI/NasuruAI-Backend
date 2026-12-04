@@ -2,7 +2,9 @@
 
 from decimal import Decimal
 
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status, viewsets
 from rest_framework.permissions import AllowAny
@@ -154,6 +156,29 @@ class ScholarshipSearchView(APIView):
         return Response(CataloguePublicScholarshipSerializer(found, many=True).data)
 
 
+class FeaturedScholarshipsView(APIView):
+    """Featured scholarships for the /ai home pop-up (web.md §10.3).
+
+    Public and not eligibility-filtered — a marketing hook shown to anyone who
+    lands on /ai, signed in or not. Only active, featured, general awards (not a
+    university's own, which belong on its programmes) with a deadline still open."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_classes = [AnonRateThrottle]
+
+    @extend_schema(responses=CataloguePublicScholarshipSerializer(many=True))
+    def get(self, request):
+        today = timezone.localdate()
+        found = (
+            Scholarship.objects.select_related("source")
+            .filter(is_active=True, featured=True, institution__isnull=True)
+            .filter(Q(deadline__isnull=True) | Q(deadline__gte=today))
+            .order_by("deadline", "name")[:6]
+        )
+        return Response(CataloguePublicScholarshipSerializer(found, many=True).data)
+
+
 class ScholarshipDetailView(APIView):
     """One scholarship, with this candidate's eligibility for it explained
     (the list view only filters; this is what "why don't I qualify" answers)."""
@@ -249,7 +274,7 @@ class StaffIntakeViewSet(_Research, viewsets.ModelViewSet):
 class StaffScholarshipViewSet(_Research, viewsets.ModelViewSet):
     serializer_class = CatalogueScholarshipSerializer
     queryset = Scholarship.objects.select_related("source")
-    filterset_fields = ("is_active", "automatic", "institution")
+    filterset_fields = ("is_active", "automatic", "institution", "featured")
     search_fields = ("name", "provider")
 
 

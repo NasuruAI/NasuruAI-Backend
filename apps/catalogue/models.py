@@ -175,6 +175,10 @@ class Scholarship(SourcedModel, BaseModel):
     return_home_note = models.CharField(max_length=300, blank=True)
     url = models.URLField(max_length=1000, blank=True)
     is_active = models.BooleanField(default=True)
+    featured = models.BooleanField(
+        default=False,
+        help_text="Pin to the top of the scholarships page and show in the /ai home pop-up.",
+    )
 
     class Meta:
         ordering = ("name",)

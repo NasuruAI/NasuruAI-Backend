@@ -432,6 +432,49 @@ def test_scholarship_detail_is_unknown_without_a_nationality_on_file(ai_client, 
     assert next(c for c in data["checks"] if c["kind"] == "nationality")["outcome"] == "unknown"
 
 
+def test_featured_scholarships_lead_the_eligible_list(ai_client, candidate, source):
+    def make(name, **extra):
+        fields = {
+            "provider": "P",
+            "countries": ["GB"],
+            "levels": ["master"],
+            "nationalities": ["NG"],
+            "source": source,
+        }
+        return Scholarship.objects.create(name=name, **{**fields, **extra})
+
+    make("Alpha Award")  # name-first by default
+    make("Zebra Award", featured=True)
+    rows = ai_client.get(f"{BASE}/study/scholarships/", {"country": "GB", "level": "master"}).data
+    assert [row["name"] for row in rows] == ["Zebra Award", "Alpha Award"]
+    assert rows[0]["featured"] is True and rows[1]["featured"] is False
+
+
+def test_featured_endpoint_is_public_and_shows_only_open_general_featured_awards(source):
+    institution = Institution.objects.create(
+        name="Example University", normalized_name="example university", country="GB", source=source
+    )
+
+    def make(name, **extra):
+        return Scholarship.objects.create(
+            name=name, provider="P", countries=["GB"], nationalities=["*"], source=source, **extra
+        )
+
+    make("Shown", featured=True)
+    make("Open with deadline", featured=True, deadline=timezone.localdate() + timedelta(days=30))
+    make("Not featured")
+    make("Inactive", featured=True, is_active=False)
+    make("Closed", featured=True, deadline=timezone.localdate() - timedelta(days=1))
+    make("University award", featured=True, institution=institution)
+
+    # No credentials — the home pop-up shows to anyone who lands on /ai.
+    response = APIClient().get(f"{BASE}/study/scholarships/featured/")
+    assert response.status_code == 200
+    names = {row["name"] for row in response.data}
+    assert names == {"Shown", "Open with deadline"}
+    assert all(row["featured"] is True for row in response.data)
+
+
 def test_my_grade_shows_the_working(ai_client, candidate):
     data = ai_client.get(f"{BASE}/me/grade/").data
     assert data["converted"]["german_grade"] == "1.6" and "Bavarian" not in data["converted"]["working"]

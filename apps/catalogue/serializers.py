@@ -137,6 +137,7 @@ class CatalogueScholarshipSerializer(serializers.ModelSerializer):
             "return_home_note",
             "url",
             "is_active",
+            "featured",
             *_SOURCED,
         )
         read_only_fields = ("verified_at", "recheck_after")
@@ -164,6 +165,7 @@ class CataloguePublicScholarshipSerializer(CatalogueScholarshipSerializer):
             "return_home_required",
             "return_home_note",
             "url",
+            "featured",
             "source_name",
             "source_url",
             "verified_at",
