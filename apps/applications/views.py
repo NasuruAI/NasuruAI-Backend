@@ -11,7 +11,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
-from apps.accounts.permissions import HasAdminPermission, HasPlatformAccess, is_staff_user
+from apps.accounts.permissions import (
+    HasAdminPermission,
+    HasPlatformAccess,
+    HasPlatformAccessOrReadOnly,
+    is_staff_user,
+)
 from apps.core import audit
 from apps.core.auth import authenticated_user, request_dict
 
@@ -349,7 +354,9 @@ class StudentDocumentViewSet(ModelViewSet):
     """The student's document vault (plan §8.4)."""
 
     serializer_class = StudentDocumentSerializer
-    permission_classes = [IsAuthenticated, HasPlatformAccess]
+    # Viewing your own documents is read-only and open to any authenticated
+    # student; uploading or changing them still requires platform access.
+    permission_classes = [IsAuthenticated, HasPlatformAccessOrReadOnly]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
     filterset_fields = ["shareable_key", "category"]
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]

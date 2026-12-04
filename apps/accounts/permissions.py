@@ -58,6 +58,22 @@ class HasPlatformAccess(BasePermission):
         return bool(profile and profile.has_platform_access)
 
 
+class HasPlatformAccessOrReadOnly(HasPlatformAccess):
+    """Reads are open to any authenticated student; writes still need the fee.
+
+    Seeing documents you already uploaded should never sit behind the paywall —
+    the fee gates *managing* applications, not *viewing* your own vault (plan
+    §8.4). So GET/HEAD/OPTIONS only require authentication, while create, update
+    and delete fall back to :class:`HasPlatformAccess`.
+    """
+
+    def has_permission(self, request, view):
+        user = request.user
+        if request.method in SAFE_METHODS:
+            return bool(user and user.is_authenticated)
+        return super().has_permission(request, view)
+
+
 class HasAdminPermission(BasePermission):
     """Checks a named AdminProfile flag, e.g.::
 

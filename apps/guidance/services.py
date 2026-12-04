@@ -101,19 +101,28 @@ def checklist(candidate, route) -> list[dict]:
         if entry.get("key")
     }
     today = timezone.localdate()
-    held = {d.kind for d in candidate.documents.filter(Q(expires_on__isnull=True) | Q(expires_on__gte=today))}
+    # The latest un-expired document of each kind, so a "done" document item can
+    # point the candidate straight at the file that satisfies it (viewable in the
+    # documents page, not just ticked).
+    held: dict[str, CandidateDocument] = {}
+    for doc in candidate.documents.filter(Q(expires_on__isnull=True) | Q(expires_on__gte=today)).order_by(
+        "-created_at"
+    ):
+        held.setdefault(doc.kind, doc)
     items, covered = [], set()
     for item in route.checklist.select_related("source").order_by("order"):
         status, why = "todo", ""
+        matched: CandidateDocument | None = None
         if item.document_kind:
             label = (
                 CandidateDocument.Kind(item.document_kind).label
                 if item.document_kind in CandidateDocument.Kind.values
                 else item.document_kind
             )
+            matched = held.get(item.document_kind)
             status, why = (
                 ("done", f"{label} is in your documents.")
-                if item.document_kind in held
+                if matched
                 else ("todo", f"Add your {label.lower()}.")
             )
         if item.rule_key:
@@ -132,6 +141,8 @@ def checklist(candidate, route) -> list[dict]:
                 "why": why,
                 "source_url": item.source.url,
                 "stale": item.is_stale,
+                "document_kind": item.document_kind,
+                "document": _document_ref(matched),
             }
         )
     today_rules = (
@@ -160,9 +171,24 @@ def checklist(candidate, route) -> list[dict]:
                 }[status],
                 "source_url": rule.source.url,
                 "stale": rule.is_stale,
+                "document_kind": "",
+                "document": None,
             }
         )
     return items
+
+
+def _document_ref(doc: CandidateDocument | None) -> dict | None:
+    """A thin reference to the vault file that satisfies a document item, enough
+    for the documents page to label it and open it in an expanded preview."""
+    if doc is None:
+        return None
+    return {
+        "id": str(doc.pk),
+        "title": doc.label or doc.original_filename,
+        "filename": doc.original_filename,
+        "kind": doc.kind,
+    }
 
 
 # ---------------------------------------------------------------------------

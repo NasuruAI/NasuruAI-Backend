@@ -220,13 +220,22 @@ def test_the_checklist_ticks_from_eligibility_and_the_vault(ai_client, ai_user, 
     by_key = {item["key"]: item for item in before["items"]}
     assert by_key["english"]["status"] == "done" and by_key["offer"]["status"] == "unknown"
     assert by_key["tb"]["status"] == "todo" and by_key["offer"]["detail"] == "Get a job offer."
+    # Document items are tagged so the documents page can separate them from the
+    # rule/eligibility "actions"; a rule item carries no document kind.
+    assert by_key["tb"]["document_kind"] == "tb_certificate" and by_key["tb"]["document"] is None
+    assert by_key["english"]["document_kind"] == "" and by_key["english"]["document"] is None
     ai_client.post(
         f"{BASE}/me/documents/",
         {"file": SimpleUploadedFile("tb.pdf", b"%PDF-1.4 tb"), "kind": "tb_certificate"},
         format="multipart",
     )
     after = ai_client.get(f"{BASE}/me/checklists/gb-skilled-worker/").data
-    assert {item["key"]: item["status"] for item in after["items"]}["tb"] == "done"
+    after_tb = {item["key"]: item for item in after["items"]}["tb"]
+    assert after_tb["status"] == "done"
+    # Done document items point at the file that satisfied them, so it can be
+    # opened in an expanded preview.
+    assert after_tb["document"] and after_tb["document"]["kind"] == "tb_certificate"
+    assert after_tb["document"]["id"]
     assert (after["done"], after["total"]) == (2, 3)
 
 

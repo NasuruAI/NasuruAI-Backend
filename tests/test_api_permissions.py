@@ -37,6 +37,15 @@ class TestAccessFeeGate:
     def test_a_paid_student_can(self, as_paid_student):
         assert as_paid_student.get("/api/applications/").status_code == 200
 
+    @override_settings(BYPASS_ACCESS_FEE=False)
+    def test_an_unpaid_student_can_see_but_not_add_documents(self, as_student):
+        """Viewing your own vault is read-only and open; uploading needs the fee."""
+        assert as_student.get("/api/documents/").status_code == 200
+        # Permission is checked before the body, so an empty POST still 403s.
+        upload = as_student.post("/api/documents/", {}, format="json")
+        assert upload.status_code == 403
+        assert upload.json()["code"] == "access_fee_required"
+
     def test_access_cannot_be_granted_by_patching_the_profile(self, as_student, student):
         """The flag is set by a confirmed payment webhook, and nothing else."""
         response = as_student.patch(
