@@ -47,12 +47,22 @@ jobs:
       # The hosted runner has only ~14 GB free on /, which docker build shares.
       # Importing the mode=max registry buildcache plus base-image layers can
       # exhaust it ("no space left on device"). Reclaim the preinstalled
-      # toolchains we don't use — no third-party action, matching the
-      # dependency-free posture above.
+      # toolchains we don't use (~25 GB) and clear any pre-pulled images — no
+      # third-party action, matching the dependency-free posture above. Safe
+      # after checkout: nothing later needs these, and the build runs in Docker.
       - name: Free up disk space for the build
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-          df -h /
+          echo "Before:"; df -h /
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache \
+            /usr/local/share/boost \
+            /usr/share/swift
+          sudo docker image prune -af || true
+          sudo apt-get clean || true
+          echo "After:"; df -h /
 
       - name: Build and push image to GHCR
         env:
