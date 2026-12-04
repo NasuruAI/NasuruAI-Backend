@@ -36,7 +36,7 @@ from apps.candidates import services as candidate_services
 from apps.candidates.models import DESTINATIONS, ProfileFact
 from apps.core import llm
 
-from . import write
+from . import translate, write
 
 EN = {
     "profile": "Profile",
@@ -64,6 +64,21 @@ DE = {
 }
 _MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
+#: A cover letter's fixed scaffolding (salutation, subject prefix, sign-off) in
+#: each supported language. The body itself is written by the model in-language.
+_LETTER_SCAFFOLD = {
+    "German": {
+        "subject": "Bewerbung: ",
+        "salutation": "Sehr geehrte Damen und Herren,",
+        "closing": "Mit freundlichen Grüßen,",
+    },
+    "Dutch": {
+        "subject": "Sollicitatie: ",
+        "salutation": "Geachte heer/mevrouw,",
+        "closing": "Met vriendelijke groet,",
+    },
+}
+
 
 @dataclass(frozen=True)
 class Format:
@@ -76,6 +91,9 @@ class Format:
     personal_details_allowed: bool = False
     place_and_date: bool = False
     numeric_dates: bool = False
+    #: The destination's own language, when the body can be written in it
+    #: (German, Dutch). Empty for English-language formats (GB/IE/US/CA).
+    language: str = ""
     #: For the country rules panel (web.md §9): "Germany: photo optional (off)…".
     rules: list[str] = field(default_factory=list)
 
@@ -112,6 +130,7 @@ FORMATS = {
         personal_details_allowed=True,
         place_and_date=True,
         numeric_dates=True,
+        language="German",
         rules=[
             "Photo optional (off by default)",
             "Date of birth optional",
@@ -125,6 +144,7 @@ FORMATS = {
         2,
         "A4",
         personal_details_allowed=True,
+        language="Dutch",
         rules=["Photo optional (off by default)", "Date of birth and nationality optional"],
     ),
     "CH": Format(
@@ -134,6 +154,7 @@ FORMATS = {
         "A4",
         personal_details_allowed=True,
         numeric_dates=True,
+        language="German",
         rules=["Photo optional (off by default)", "Date of birth and nationality optional"],
     ),
 }
@@ -210,7 +231,19 @@ def _personal(candidate, fmt: Format, include: bool) -> list[list[str]]:
     return rows
 
 
-def cv_content(candidate, job, fmt: Format, *, include_personal_details: bool, subject: str = "") -> dict:
+def cv_content(
+    candidate,
+    job,
+    fmt: Format,
+    *,
+    include_personal_details: bool,
+    in_local_language: bool = False,
+    subject: str = "",
+) -> dict:
+    # The body is the candidate's own facts; "in the local language" is a
+    # translation of them (and a summary written in that language), never a
+    # rewrite. English-language formats have no `language`, so it's a no-op.
+    local = in_local_language and bool(fmt.language)
     facts = _confirmed(candidate)
     keywords = _keywords(job)
 
@@ -286,7 +319,13 @@ def cv_content(candidate, job, fmt: Format, *, include_personal_details: bool, s
         )
         try:
             result = write.grounded(
-                task, 450, writer_facts, job, purpose="answerpacks.cv_profile", subject=subject
+                task,
+                450,
+                writer_facts,
+                job,
+                purpose="answerpacks.cv_profile",
+                subject=subject,
+                language=fmt.language if local else "",
             )
         except llm.LlmPermanentError:
             result = None  # the profile is optional; the rest of the CV is facts
@@ -295,7 +334,7 @@ def cv_content(candidate, job, fmt: Format, *, include_personal_details: bool, s
 
     today = timezone.localdate()
     header = _header(candidate)
-    return {
+    content = {
         "kind": "cv",
         "format": fmt.code,
         "title": fmt.title,
@@ -316,10 +355,46 @@ def cv_content(candidate, job, fmt: Format, *, include_personal_details: bool, s
         else "",
         "section_order": list(SECTION_KEYS),
     }
+    # The summary is already written in the local language; this translates the
+    # copied-across facts (roles, duties, skills, qualifications).
+    return _translate_cv(content, fmt.language, subject=subject) if local else content
 
 
-def letter_content(candidate, job, fmt: Format, *, subject: str = "") -> dict | None:
+def _translate_cv(content: dict, language: str, *, subject: str) -> dict:
+    """Translate a CV's body into ``language`` in place and return it. Role
+    descriptions, duties, skills and qualifications are translated; proper nouns
+    (name, employers, institutions, places) are left exactly as they are."""
+    slots: list[tuple] = []  # (container, key) pointing at each translatable string
+    strings: list[str] = []
+
+    def take(container, key):
+        value = container[key]
+        if isinstance(value, str) and value.strip():
+            slots.append((container, key))
+            strings.append(value)
+
+    for role in content["experience"]:
+        take(role, "title")
+        for bullet in role["bullets"]:
+            take(bullet, "text")
+    for item in content["education"]:
+        take(item, "qualification")
+        take(item, "detail")
+    for key in ("skills", "certifications", "languages"):
+        for index in range(len(content[key])):
+            take(content[key], index)
+
+    translated = translate.translate_strings(strings, language, subject=subject)
+    for (container, key), value in zip(slots, translated, strict=True):
+        container[key] = value
+    return content
+
+
+def letter_content(
+    candidate, job, fmt: Format, *, in_local_language: bool = False, subject: str = ""
+) -> dict | None:
     """A one-page cover letter for ``job``. ``None`` when there is nothing to write from."""
+    local = in_local_language and bool(fmt.language)
     facts = _confirmed(candidate)
     writer_facts = [
         {"id": fid, "kind": kind, **data}
@@ -334,21 +409,37 @@ def letter_content(candidate, job, fmt: Format, *, subject: str = "") -> dict | 
         "brings (only from the facts), and close with availability to talk."
     )
     result = write.grounded(
-        task, 2400, writer_facts, job, purpose="answerpacks.cover_letter", subject=subject
+        task,
+        2400,
+        writer_facts,
+        job,
+        purpose="answerpacks.cover_letter",
+        subject=subject,
+        language=fmt.language if local else "",
     )
     if result is None:
         return None
     header = _header(candidate)
+    subject_line = f"Application: {job.title}"
+    salutation = "Dear Hiring Manager,"
+    closing = "Yours sincerely," if fmt.code in ("gb", "ie") else "Kind regards,"
+    date = timezone.localdate().strftime("%d %B %Y")
+    if local:
+        scaffold = _LETTER_SCAFFOLD[fmt.language]
+        subject_line = f"{scaffold['subject']}{job.title}"
+        salutation = scaffold["salutation"]
+        closing = scaffold["closing"]
+        date = timezone.localdate().strftime("%d.%m.%Y")
     return {
         "kind": "cover_letter",
         "format": fmt.code,
         **header,
-        "date": timezone.localdate().strftime("%d %B %Y"),
+        "date": date,
         "recipient": job.employer.name,
-        "subject": f"Application: {job.title}",
-        "salutation": "Dear Hiring Manager,",
+        "subject": subject_line,
+        "salutation": salutation,
         "paragraphs": [p.strip() for p in result.text.split("\n\n") if p.strip()],
-        "closing": "Yours sincerely," if fmt.code in ("gb", "ie") else "Kind regards,",
+        "closing": closing,
         "flagged": result.flagged,
         "guidance": result.guidance,
     }

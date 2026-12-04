@@ -127,6 +127,55 @@ def test_a_lebenslauf_is_tabular_german_and_carries_details_only_when_asked(ai_c
     assert content["place_and_date"].endswith(timezone.localdate().strftime("%d.%m.%Y"))
 
 
+def test_a_lebenslauf_can_be_written_in_german(ai_client, candidate, fake_llm):
+    fake_llm.script(
+        "answerpacks.cv_profile",
+        profile_answer(candidate, "Datenanalystin mit Erfahrung im Bankwesen."),
+    )
+    # One translation per copied-across string, in the order they're collected:
+    # role title, each duty, qualification, grade, skills, then languages.
+    fake_llm.script(
+        "answerpacks.translate",
+        {
+            "items": [
+                "Datenanalyst",
+                "Monatliche Vorstandsunterlagen erstellt",
+                "SQL-Reporting für die Filialleistung aufgebaut",
+                "Neue Mitarbeiter geschult",
+                "B.Sc. Statistik",
+                "Zweite Klasse Oberstufe",
+                "Python",
+                "SQL",
+                "Excel",
+                "Deutsch (B1)",
+            ]
+        },
+    )
+    doc = generate(ai_client, kind="cv", country="DE", in_local_language=True)
+    content = doc["content"]
+    assert doc["in_local_language"] is True
+    assert content["summary"] == "Datenanalystin mit Erfahrung im Bankwesen."
+    body = [
+        content["experience"][0]["title"],
+        *(b["text"] for b in content["experience"][0]["bullets"]),
+        content["education"][0]["qualification"],
+        *content["skills"],
+        *content["languages"],
+    ]
+    assert "Monatliche Vorstandsunterlagen erstellt" in body
+    assert fake_llm.calls("answerpacks.translate")
+    # Headings were already German; proper nouns (the employer) are left as they are.
+    assert content["headings"]["experience"] == "Berufserfahrung"
+    assert content["experience"][0]["employer"] == "First Bank"
+
+
+def test_the_language_toggle_is_ignored_for_english_formats(ai_client, candidate, fake_llm):
+    fake_llm.script("answerpacks.cv_profile", profile_answer(candidate))
+    doc = generate(ai_client, kind="cv", country="GB", in_local_language=True)
+    assert doc["in_local_language"] is False  # GB CVs are English; nothing to translate
+    assert not fake_llm.calls("answerpacks.translate")
+
+
 def test_a_us_resume_is_fitted_to_one_page(ai_client, candidate):
     for n in range(6):
         candidate_services.add_fact(
@@ -293,8 +342,10 @@ def test_the_formats_endpoint_lists_every_destination_with_its_rules(ai_client, 
         "title": "CV",
         "pages": 2,
         "paper": "A4",
+        "language": "",
         "rules": ["No photo", "No date of birth or nationality"],
     }
+    assert by_country["DE"]["language"] == "German"
     assert "Photo optional (off by default)" in by_country["DE"]["rules"]
     assert by_country["US"]["pages"] == 1 and by_country["US"]["paper"] == "letter"
 

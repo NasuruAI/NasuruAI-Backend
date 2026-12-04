@@ -190,6 +190,11 @@ class GeneratedDocumentRequestSerializer(serializers.Serializer):
         default=False,
         help_text="Date of birth and nationality, only in formats that expect them (Germany, Netherlands, Switzerland).",
     )
+    in_local_language = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Write the body in the destination's language (German, Dutch). Ignored for English-language formats.",
+    )
 
     def validate_country(self, value):
         return value.upper()
@@ -296,6 +301,7 @@ class GeneratedDocumentSerializer(serializers.ModelSerializer):
             "job",
             "job_title",
             "include_personal_details",
+            "in_local_language",
             "profile_version",
             "status",
             "pages",
@@ -425,6 +431,10 @@ class DocumentFormatSerializer(serializers.Serializer):
     title = serializers.CharField()
     pages = serializers.IntegerField()
     paper = serializers.CharField()
+    language = serializers.CharField(
+        allow_blank=True,
+        help_text="The destination's own language when the CV can be written in it; else blank.",
+    )
     rules = serializers.ListField(child=serializers.CharField())
 
 

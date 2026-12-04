@@ -166,6 +166,7 @@ class GeneratedDocumentListView(APIView):
                 job=job,
                 country=data["country"],
                 include_personal_details=data["include_personal_details"],
+                in_local_language=data["in_local_language"],
                 owner=request.user,
             )
         except billing.QuotaExceeded as exc:
@@ -253,6 +254,7 @@ class DocumentFormatsView(APIView):
                 "title": fmt.title,
                 "pages": fmt.pages,
                 "paper": fmt.paper,
+                "language": fmt.language,
                 "rules": fmt.rules,
             }
             for country, name in DESTINATIONS.items()
