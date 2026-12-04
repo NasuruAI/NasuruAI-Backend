@@ -39,6 +39,15 @@ class ProgrammeAdmin(admin.ModelAdmin):
 
 @admin.register(Scholarship)
 class ScholarshipAdmin(admin.ModelAdmin):
-    list_display = ("name", "provider", "automatic", "deadline", "return_home_required", "is_active")
-    list_filter = ("automatic", "is_active")
+    list_display = (
+        "name",
+        "provider",
+        "automatic",
+        "deadline",
+        "return_home_required",
+        "is_active",
+        "featured",
+    )
+    list_editable = ("is_active", "featured")
+    list_filter = ("automatic", "is_active", "featured")
     search_fields = ("name", "provider")

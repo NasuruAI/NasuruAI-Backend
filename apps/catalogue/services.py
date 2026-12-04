@@ -338,6 +338,7 @@ def eligible_scholarships(
         Scholarship.objects.select_related("source")
         .filter(is_active=True)
         .filter(Q(deadline__isnull=True) | Q(deadline__gte=today))
+        .order_by("-featured", "name")
     )
     found = []
     for scholarship in scholarships:

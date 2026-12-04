@@ -284,6 +284,11 @@ urlpatterns = [
     ),
     path("study/scholarships/", catalogue_views.ScholarshipSearchView.as_view(), name="study-scholarships"),
     path(
+        "study/scholarships/featured/",
+        catalogue_views.FeaturedScholarshipsView.as_view(),
+        name="study-scholarships-featured",
+    ),
+    path(
         "study/scholarships/<uuid:scholarship_id>/",
         catalogue_views.ScholarshipDetailView.as_view(),
         name="study-scholarship",
