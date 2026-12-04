@@ -342,8 +342,10 @@ def test_the_formats_endpoint_lists_every_destination_with_its_rules(ai_client, 
         "title": "CV",
         "pages": 2,
         "paper": "A4",
+        "language": "",
         "rules": ["No photo", "No date of birth or nationality"],
     }
+    assert by_country["DE"]["language"] == "German"
     assert "Photo optional (off by default)" in by_country["DE"]["rules"]
     assert by_country["US"]["pages"] == 1 and by_country["US"]["paper"] == "letter"
 
