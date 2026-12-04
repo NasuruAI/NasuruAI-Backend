@@ -31,6 +31,31 @@ else
   echo "IMAGE_TAG=${IMAGE_TAG}" >> .env
 fi
 
+# Make sure the host has swap. A small instance can run out of memory while
+# pulling the image or running migrations, which the kernel resolves by killing
+# containers — a failed or flapping deploy with no obvious cause. Idempotent
+# (skips if swap is already on) and best-effort: being invoked with `|| echo`
+# suppresses `set -e` inside, so a host without passwordless sudo never fails
+# the deploy over this. Override the size with SWAP_SIZE (default 2G).
+ensure_swap() {
+  local size="${SWAP_SIZE:-2G}" file=/swapfile
+  if [ -n "$(swapon --show --noheadings 2>/dev/null)" ]; then
+    echo ">> Swap already active"
+    return 0
+  fi
+  echo ">> No swap active; creating a ${size} swapfile at ${file}"
+  sudo fallocate -l "$size" "$file" || sudo dd if=/dev/zero of="$file" bs=1M count=2048
+  sudo chmod 600 "$file"
+  sudo mkswap "$file"
+  sudo swapon "$file"
+  if ! grep -q "^${file} " /etc/fstab 2>/dev/null; then
+    echo "${file} none swap sw 0 0" | sudo tee -a /etc/fstab >/dev/null
+  fi
+  echo ">> Swap enabled"
+  swapon --show
+}
+ensure_swap || echo ">> WARNING: could not configure swap; continuing without it"
+
 COMPOSE="docker compose -f compose.prod.yml"
 
 echo ">> Logging in to GHCR"
