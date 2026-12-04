@@ -44,6 +44,16 @@ jobs:
         with:
           ref: ${{ steps.sha.outputs.sha }}
 
+      # The hosted runner has only ~14 GB free on /, which docker build shares.
+      # Importing the mode=max registry buildcache plus base-image layers can
+      # exhaust it ("no space left on device"). Reclaim the preinstalled
+      # toolchains we don't use — no third-party action, matching the
+      # dependency-free posture above.
+      - name: Free up disk space for the build
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
+
       - name: Build and push image to GHCR
         env:
           SHA: ${{ steps.sha.outputs.sha }}
