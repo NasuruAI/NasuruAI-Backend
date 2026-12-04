@@ -30,7 +30,15 @@ WORKDIR /app
 # libpq for psycopg, build tools only while installing. Upgrade first so base
 # image packages (e.g. libzstd1) carry the latest Debian security fixes the
 # vulnerability scan checks for, not just whatever the base image shipped with.
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+#
+# APT_SNAPSHOT is referenced in the RUN so that bumping its date busts the CI
+# build cache (cache-from: type=gha) for this layer: without it a stale cached
+# `apt-get upgrade` keeps shipping packages from before a new Debian security
+# release, and Trivy fails the build on fixes that are already available (e.g.
+# the openssl QUIC DoS fixes in 3.5.10-1~deb13u1). Bump it when that happens.
+ARG APT_SNAPSHOT=2026-12-04
+RUN echo "apt snapshot: ${APT_SNAPSHOT}" \
+    && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
         build-essential libpq-dev curl \
     && rm -rf /var/lib/apt/lists/*
 

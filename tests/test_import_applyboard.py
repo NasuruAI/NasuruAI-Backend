@@ -1,8 +1,10 @@
 from contextlib import nullcontext
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from django.core.management import CommandError, call_command
+from django.utils import timezone
 
 from apps.schools.management.commands.import_applyboard import (
     LEVEL_MAPPING,
@@ -31,6 +33,13 @@ def applyboard_programme(
     name="Example Master's Programme",
     country_code="CA",
 ):
+    # Dates are relative to today so the fixture never goes stale: the importer
+    # keeps only deadlines and opens that are still in the future, so a hardcoded
+    # past date would silently drop to None once it elapsed.
+    today = timezone.localdate()
+    open_date = (today - timedelta(days=60)).isoformat()
+    start_date = (today + timedelta(days=120)).isoformat()
+    submission_deadline = (today + timedelta(days=30)).isoformat()
     return {
         "id": programme_id,
         "type": "program",
@@ -47,9 +56,9 @@ def applyboard_programme(
             "programIntakes": [
                 {
                     "id": 789,
-                    "openDate": "2026-06-11",
-                    "startDate": "2027-01-01",
-                    "submissionDeadline": "2026-12-01",
+                    "openDate": open_date,
+                    "startDate": start_date,
+                    "submissionDeadline": submission_deadline,
                 }
             ],
             "school": {
@@ -101,8 +110,9 @@ def test_import_applyboard_upserts_records_and_keeps_source_ids(monkeypatch, cap
     assert programme.attributes["applyboard"]["program_level_label"] == "Master's Degree"
     assert programme.level == Programme.Level.POSTGRADUATE
     assert programme.tuition_currency == "USD"
-    assert programme.intakes == ["2027-01-01"]
-    assert str(programme.application_deadline) == "2026-12-01"
+    intake = row["attributes"]["programIntakes"][0]
+    assert programme.intakes == [intake["startDate"]]
+    assert str(programme.application_deadline) == intake["submissionDeadline"]
     assert calls[0]["page[size]"] == 100
     assert "Imported 1 program records" in capsys.readouterr().out
 
