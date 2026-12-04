@@ -165,13 +165,22 @@ def grounded(
     purpose: str = WRITE_PURPOSE,
     judge_purpose: str = JUDGE_PURPOSE,
     subject: str = "",
+    language: str = "",
 ) -> Grounded | None:
     """Write ``task`` from the facts (and the job, if any), checked and
-    rewritten once. ``None`` when nothing usable came back."""
+    rewritten once. ``None`` when nothing usable came back. ``language`` (e.g.
+    "German") writes the text in that language instead of English; the facts and
+    the grounding checks are unchanged."""
     allowed = {fact["id"] for fact in facts}
+    language_note = (
+        f"\nWrite the answer in {language}, not English. Keep proper nouns "
+        "(names, employers, institutions) and all numbers and dates as they are."
+        if language
+        else ""
+    )
     prompt = (
         f"<facts>\n{_facts_block(facts)}\n</facts>\n<job>\n{_job_block(job)}\n</job>\n"
-        f"<task>{task}</task>\n<help>{help_text[:500]}</help>\nCharacter limit: {limit}."
+        f"<task>{task}</task>\n<help>{help_text[:500]}</help>\nCharacter limit: {limit}.{language_note}"
     )
     written = None
     problems: list[str] = []

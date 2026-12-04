@@ -389,7 +389,14 @@ def document_key(candidate_id, job_id, country: str, kind: str) -> str:
 
 
 def request_document(
-    candidate, *, kind: str, job=None, country: str = "", include_personal_details: bool = False, owner=None
+    candidate,
+    *,
+    kind: str,
+    job=None,
+    country: str = "",
+    include_personal_details: bool = False,
+    in_local_language: bool = False,
+    owner=None,
 ) -> tuple[GeneratedDocument, bool]:
     if kind == GeneratedDocument.Kind.COVER_LETTER and job is None:
         raise JobRequired("A cover letter is written for a particular job.")
@@ -400,7 +407,9 @@ def request_document(
         country = active.country if active else ""
     if country not in DESTINATIONS:
         raise NoDestination("Choose a destination first, or pick the country whose format you want.")
-    include = include_personal_details and documents.format_for(country).personal_details_allowed
+    fmt = documents.format_for(country)
+    include = include_personal_details and fmt.personal_details_allowed
+    local = in_local_language and bool(fmt.language)
     candidate.refresh_from_db(fields=["profile_version"])
     inputs = {
         "candidate": candidate,
@@ -408,6 +417,7 @@ def request_document(
         "kind": kind,
         "country": country,
         "include_personal_details": include,
+        "in_local_language": local,
         "profile_version": candidate.profile_version,
     }
     live = GeneratedDocument.objects.exclude(status=GeneratedDocument.Status.FAILED)
@@ -443,12 +453,19 @@ def build_content(document_id) -> dict | None:
     fmt = documents.format_for(document.country)
     subject = f"candidate:{document.candidate_id}"
     if document.kind == GeneratedDocument.Kind.COVER_LETTER:
-        return documents.letter_content(document.candidate, document.job, fmt, subject=subject)
+        return documents.letter_content(
+            document.candidate,
+            document.job,
+            fmt,
+            in_local_language=document.in_local_language,
+            subject=subject,
+        )
     return documents.cv_content(
         document.candidate,
         document.job,
         fmt,
         include_personal_details=document.include_personal_details,
+        in_local_language=document.in_local_language,
         subject=subject,
     )
 

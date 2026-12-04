@@ -217,6 +217,10 @@ class GeneratedDocument(BaseModel):
     include_personal_details = models.BooleanField(
         default=False, help_text="Date of birth and nationality, only where that country's CVs expect them."
     )
+    in_local_language = models.BooleanField(
+        default=False,
+        help_text="Body written in the destination's language (German, Dutch), not English.",
+    )
     profile_version = models.PositiveIntegerField()
     status = models.CharField(max_length=8, choices=Status.choices, default=Status.QUEUED)
     content = models.JSONField(default=dict, blank=True, help_text="What was rendered, section by section.")
@@ -234,7 +238,15 @@ class GeneratedDocument(BaseModel):
         ordering = ("-created_at",)
         constraints = [
             models.UniqueConstraint(
-                fields=["candidate", "job", "kind", "country", "include_personal_details", "profile_version"],
+                fields=[
+                    "candidate",
+                    "job",
+                    "kind",
+                    "country",
+                    "include_personal_details",
+                    "in_local_language",
+                    "profile_version",
+                ],
                 condition=~Q(status="failed"),
                 nulls_distinct=False,
                 name="one_document_per_inputs",
