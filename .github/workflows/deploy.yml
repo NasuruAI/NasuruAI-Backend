@@ -44,15 +44,16 @@ jobs:
         with:
           ref: ${{ steps.sha.outputs.sha }}
 
-      # The hosted runner has only ~14 GB free on /, which docker build shares.
-      # Importing the mode=max registry buildcache plus base-image layers can
-      # exhaust it ("no space left on device"). Reclaim the preinstalled
-      # toolchains we don't use (~25 GB) and clear any pre-pulled images — no
-      # third-party action, matching the dependency-free posture above. Safe
-      # after checkout: nothing later needs these, and the build runs in Docker.
-      - name: Free up disk space for the build
+      # The build kept hitting "no space left on device" on /var/lib/docker.
+      # Two causes, both fixed here: (1) the root disk is small and cluttered
+      # with preinstalled toolchains; (2) Docker's data-root lives on it. Reclaim
+      # the toolchains we don't use, then move Docker's data-root onto /mnt — the
+      # runner's large (~65 GB) ephemeral disk — so the build and its layers never
+      # fill /. The runner is ephemeral, so wiping the preloaded images is safe.
+      # No third-party action, matching the dependency-free posture above.
+      - name: Prepare disk for the build
         run: |
-          echo "Before:"; df -h /
+          echo "Before:"; df -h / /mnt
           sudo rm -rf \
             /usr/local/lib/android \
             /usr/share/dotnet \
@@ -60,9 +61,14 @@ jobs:
             /opt/hostedtoolcache \
             /usr/local/share/boost \
             /usr/share/swift
-          sudo docker image prune -af || true
           sudo apt-get clean || true
-          echo "After:"; df -h /
+          sudo systemctl stop docker.service docker.socket
+          sudo rm -rf /var/lib/docker
+          sudo mkdir -p /mnt/docker
+          printf '{ "data-root": "/mnt/docker" }\n' | sudo tee /etc/docker/daemon.json
+          sudo systemctl start docker.service
+          docker info --format 'Docker data-root: {{.DockerRootDir}}'
+          echo "After:"; df -h / /mnt
 
       - name: Build and push image to GHCR
         env:
@@ -71,15 +77,14 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: |
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          # The default buildx builder uses the docker driver, which cannot
-          # export a registry cache; a docker-container builder can.
           docker buildx create --use --driver docker-container --name ci-builder \
             || docker buildx use ci-builder
+          # No registry buildcache on the deploy build: a deploy runs rarely, and
+          # importing the unbounded mode=max cache was what filled the disk. A
+          # clean build is ~2-3 min; Backend CI keeps its own cache untouched.
           docker buildx build \
             --tag "$IMAGE:$SHA" \
             --tag "$IMAGE:latest" \
-            --cache-from "type=registry,ref=$IMAGE:buildcache" \
-            --cache-to "type=registry,ref=$IMAGE:buildcache,mode=max" \
             --push .
 
       - name: Copy deploy assets and run the deploy over SSH
