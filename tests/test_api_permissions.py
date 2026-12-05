@@ -206,8 +206,12 @@ class TestPaymentEndpoints:
             "initialize",
             lambda self, payment, cb: CheckoutSession("https://checkout.test/x", payment.reference, {}),
         )
+        # purpose is now required (the access fee no longer defaults in); an
+        # explicit access_fee still proves the client cannot dictate the amount.
         response = as_student.post(
-            "/api/payments/initiate/", {"gateway": "paystack", "amount": "1.00"}, format="json"
+            "/api/payments/initiate/",
+            {"gateway": "paystack", "amount": "1.00", "purpose": "access_fee"},
+            format="json",
         )
         assert response.status_code == 201
         charged = response.json()["payment"]["amount"]
