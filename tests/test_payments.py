@@ -75,7 +75,7 @@ class TestIdempotency:
         assert first.pk == second.pk
         assert WebhookEvent.objects.count() == 1
 
-    def test_processing_twice_does_not_double_grant_access(self, gateway_config, access_fee_payment, student):
+    def test_processing_twice_is_idempotent(self, gateway_config, access_fee_payment, student):
         body = charge_body(access_fee_payment.reference)
         event = log_webhook(gateway="paystack", body=body, headers=sign(body))
 
@@ -95,8 +95,10 @@ class TestIdempotency:
         access_fee_payment.refresh_from_db()
         student.refresh_from_db()
         assert access_fee_payment.status == Payment.Status.SUCCESSFUL
-        assert student.has_platform_access is True
-        assert student.access_granted_by_payment_id == access_fee_payment.pk
+        # The one-time access fee is retired: a confirmed payment is still marked
+        # successful (idempotently), but it no longer auto-grants platform access.
+        assert student.has_platform_access is False
+        assert student.access_granted_by_payment_id is None
 
 
 @pytest.mark.django_db

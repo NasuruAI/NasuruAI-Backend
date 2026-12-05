@@ -16,17 +16,15 @@ from apps.applications.services import generate_checklist
 
 
 @pytest.mark.django_db
-class TestAccessFeeGate:
-    @override_settings(BYPASS_ACCESS_FEE=False)
-    def test_an_unpaid_student_cannot_reach_applications(self, as_student):
-        response = as_student.get("/api/applications/")
-        assert response.status_code == 403
+class TestDashboardAccess:
+    """The one-time platform access fee is retired. The dashboard is free to any
+    authenticated student; premium features are gated by the subscription
+    (apps/billing), not by a blanket paywall here."""
 
     @override_settings(BYPASS_ACCESS_FEE=False)
-    def test_the_paywall_403_is_distinguishable_from_a_plain_forbidden(self, as_student):
-        """The frontend routes to checkout on this code, so it has to be in the body."""
-        body = as_student.get("/api/applications/").json()
-        assert body["code"] == "access_fee_required"
+    def test_any_authenticated_student_can_reach_applications(self, as_student):
+        # No access fee paid: still allowed, there is no paywall any more.
+        assert as_student.get("/api/applications/").status_code == 200
 
     def test_field_errors_keep_their_shape(self, api):
         """The error handler must not flatten per-field payloads the form renderer needs."""
@@ -38,13 +36,13 @@ class TestAccessFeeGate:
         assert as_paid_student.get("/api/applications/").status_code == 200
 
     @override_settings(BYPASS_ACCESS_FEE=False)
-    def test_an_unpaid_student_can_see_but_not_add_documents(self, as_student):
-        """Viewing your own vault is read-only and open; uploading needs the fee."""
+    def test_any_authenticated_student_can_see_and_add_documents(self, as_student):
+        """No paywall on the vault: reading and writing only require auth now."""
         assert as_student.get("/api/documents/").status_code == 200
-        # Permission is checked before the body, so an empty POST still 403s.
+        # An empty POST fails serializer validation (400), never the old 403/401
+        # access-fee gate.
         upload = as_student.post("/api/documents/", {}, format="json")
-        assert upload.status_code == 403
-        assert upload.json()["code"] == "access_fee_required"
+        assert upload.status_code not in (401, 403)
 
     def test_access_cannot_be_granted_by_patching_the_profile(self, as_student, student):
         """The flag is set by a confirmed payment webhook, and nothing else."""

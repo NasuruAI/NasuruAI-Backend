@@ -13,8 +13,6 @@ from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
 from apps.accounts.permissions import (
     HasAdminPermission,
-    HasPlatformAccess,
-    HasPlatformAccessOrReadOnly,
     is_staff_user,
 )
 from apps.core import audit
@@ -41,7 +39,7 @@ from .services import generate_checklist, preview_resync, resync_checklist
 class ApplicationViewSet(ModelViewSet):
     """A student's applications. Checklist generation happens on create."""
 
-    permission_classes = [IsAuthenticated, HasPlatformAccess]
+    permission_classes = [IsAuthenticated]
     filterset_fields = ["status", "school", "intake"]
     ordering_fields = ["created_at", "target_submission_date"]
 
@@ -177,7 +175,7 @@ class ChecklistItemViewSet(ReadOnlyModelViewSet):
     """Checklist items, plus the upload and review actions."""
 
     serializer_class = ChecklistItemSerializer
-    permission_classes = [IsAuthenticated, HasPlatformAccess]
+    permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
     filterset_fields = ["status", "category_slug", "is_required", "priority"]
     ordering_fields = ["updated_at", "due_date", "category_order"]
@@ -354,9 +352,9 @@ class StudentDocumentViewSet(ModelViewSet):
     """The student's document vault (plan §8.4)."""
 
     serializer_class = StudentDocumentSerializer
-    # Viewing your own documents is read-only and open to any authenticated
-    # student; uploading or changing them still requires platform access.
-    permission_classes = [IsAuthenticated, HasPlatformAccessOrReadOnly]
+    # Open to any authenticated student. Ownership is enforced by get_queryset
+    # (student__user=user) and perform_create; there is no longer a paywall.
+    permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
     filterset_fields = ["shareable_key", "category"]
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]

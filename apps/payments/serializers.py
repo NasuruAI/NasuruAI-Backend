@@ -126,7 +126,10 @@ class InitiatePaymentSerializer(serializers.Serializer):
     # happened when the mock gateway was added. Whether a gateway can actually
     # be used is decided by PaymentGatewayConfig.active_for(), not by this.
     gateway = serializers.ChoiceField(choices=[value for value, _ in Gateway.choices], required=False)
-    purpose = serializers.ChoiceField(choices=Payment.Purpose.choices, default=Payment.Purpose.ACCESS_FEE)
+    # Required, with no default: the one-time access fee is retired, so a payment
+    # must never fall back to ACCESS_FEE by omission. Subscriptions are initiated
+    # through apps/billing, not this generic endpoint.
+    purpose = serializers.ChoiceField(choices=Payment.Purpose.choices)
     application = serializers.UUIDField(required=False, allow_null=True)
     callback_url = serializers.URLField(required=False, allow_blank=True)
 
