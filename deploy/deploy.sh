@@ -73,8 +73,13 @@ $COMPOSE run --rm api python manage.py migrate --noinput
 echo ">> Starting services"
 $COMPOSE up -d --remove-orphans
 
-echo ">> Pruning old images"
-docker image prune -f
+# Remove every image no running container uses, not just dangling ones: the
+# previous builds are tagged (ghcr.io/...:<sha>), so `prune -f` alone left them
+# behind and they filled the host's small disk (~1.9 GB each) until deploys
+# could no longer pull. Running after `up -d`, the live stack's images are in
+# use and kept; only the obsolete tags are reclaimed. Rollback re-pulls from GHCR.
+echo ">> Pruning obsolete images (all not in use)"
+docker image prune -af
 
 echo ">> Logging out of GHCR"
 docker logout ghcr.io || true
