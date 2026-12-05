@@ -1,15 +1,10 @@
 """The whole student journey, through the API, in one test class."""
 
-from unittest.mock import patch
-
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from apps.accounts.models import StudentProfile
 from apps.applications.models import ChecklistItemInstance, DocumentUpload
-from apps.payments.gateways.base import CheckoutSession, TransactionResult
-from apps.payments.gateways.paystack import PaystackGateway
-from apps.payments.models import Payment
 
 
 def pdf(name="passport.pdf") -> SimpleUploadedFile:
@@ -26,8 +21,6 @@ class TestSignupToChecklist:
         programme,
         requirement_set,
         reviewer,
-        django_capture_on_commit_callbacks,
-        access_fee,
     ):
         # 1. Sign up ---------------------------------------------------------
         response = api.post(
@@ -51,78 +44,13 @@ class TestSignupToChecklist:
 
         api.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
 
-        # 2. The paid area is closed until a webhook confirms payment ---------
-        assert api.get("/api/applications/").status_code == 403
-
-        # 3. Start a payment -------------------------------------------------
-        from apps.payments.models import Gateway, PaymentGatewayConfig
-
-        PaymentGatewayConfig.objects.create(
-            gateway=Gateway.PAYSTACK,
-            currency="NGN",
-            is_active=True,
-            is_test_mode=True,
-            public_key="pk_test",
-            secret_key="sk_test_secret",
-            webhook_secret="sk_test_secret",
-        )
-        with patch.object(
-            PaystackGateway,
-            "initialize",
-            lambda self, payment, cb: CheckoutSession("https://checkout.test/abc", payment.reference, {}),
-        ):
-            response = api.post("/api/payments/initiate/", {"gateway": "paystack"}, format="json")
-        assert response.status_code == 201
-        reference = response.json()["payment"]["reference"]
-        assert response.json()["checkout_url"] == "https://checkout.test/abc"
-
-        # Still no access — a started payment is not a completed one.
-        student.refresh_from_db()
-        assert student.has_platform_access is False
-
-        # 4. The webhook confirms it ------------------------------------------
-        import hashlib
-        import hmac
-        import json
-
-        from apps.payments.services import log_webhook, process_webhook_event
-
-        body = json.dumps(
-            {
-                "event": "charge.success",
-                "data": {
-                    "reference": reference,
-                    "id": 5150,
-                    "status": "success",
-                    "amount": int(access_fee.access_fee_amount * 100),  # kobo
-                    "currency": "NGN",
-                    "channel": "card",
-                },
-            }
-        ).encode()
-        headers = {"HTTP_X_PAYSTACK_SIGNATURE": hmac.new(b"sk_test_secret", body, hashlib.sha512).hexdigest()}
-        verified = TransactionResult(
-            reference=reference,
-            gateway_reference="5150",
-            status="successful",
-            # The live price, never a literal: the verification step rejects a
-            # payment whose amount disagrees with the Pricing row.
-            amount=access_fee.access_fee_amount,
-            currency="NGN",
-            channel="card",
-        )
-        with patch.object(PaystackGateway, "verify", return_value=verified):
-            with django_capture_on_commit_callbacks(execute=True):
-                process_webhook_event(log_webhook(gateway="paystack", body=body, headers=headers))
-
-        student.refresh_from_db()
-        assert student.has_platform_access is True
-        assert Payment.objects.get(reference=reference).confirmed_by_webhook is True
-
-        # 5. The dashboard opens ----------------------------------------------
+        # 2. The dashboard is open the moment you sign in -------------------
+        # The one-time access fee is retired: there is no paywall between signup
+        # and the dashboard. Premium AI features are gated by the subscription
+        # (apps/billing), not by a blanket gate here.
         assert api.get("/api/applications/").status_code == 200
 
-        # 6. Apply to a school — the checklist is snapshotted on creation ------
+        # 3. Apply to a school — the checklist is snapshotted on creation ------
         response = api.post(
             "/api/applications/",
             {"school": str(school.pk), "programme": str(programme.pk), "intake": "October 2027"},

@@ -131,25 +131,17 @@ class TestTheFlowItself:
 
         assert payment.amount == Decimal(settings.ACCESS_FEE_AMOUNT)
 
-    def test_verification_approves_and_grants_access(self, student, mock_config):
+    def test_verification_approves_the_payment_without_granting_access(self, student, mock_config):
         payment, _ = services.initiate_payment(student=student)
 
         verified = services.verify_payment(payment.reference)
 
         assert verified.status == Payment.Status.SUCCESSFUL
+        # The one-time access fee is retired: a confirmed payment no longer
+        # auto-grants platform access.
         student.refresh_from_db()
-        assert student.has_platform_access is True
-        assert student.access_granted_by_payment_id == verified.pk
-
-    def test_access_is_attributed_to_a_payment_not_to_a_flag(self, student, mock_config):
-        """The audit trail is the same one a real payment would leave."""
-        payment, _ = services.initiate_payment(student=student)
-        services.verify_payment(payment.reference)
-
-        student.refresh_from_db()
-        assert student.access_granted_at is not None
-        assert student.access_granted_by_payment is not None
-        assert student.access_granted_by_payment.reference == payment.reference
+        assert student.has_platform_access is False
+        assert student.access_granted_by_payment_id is None
 
     def test_verifying_twice_is_idempotent(self, student, mock_config):
         payment, _ = services.initiate_payment(student=student)
@@ -159,11 +151,15 @@ class TestTheFlowItself:
         assert first.pk == second.pk
         assert Payment.objects.filter(student=student).count() == 1
 
-    def test_a_paid_student_cannot_start_another_access_payment(self, student, mock_config):
+    def test_the_double_charge_guard_still_blocks_a_granted_student(self, student, mock_config):
+        """Access is no longer auto-granted, but grant_platform_access remains for
+        a manual admin comp. Once a student holds access, the guard refuses to
+        start a second access-fee payment."""
         from django.core.exceptions import ValidationError
 
         payment, _ = services.initiate_payment(student=student)
         services.verify_payment(payment.reference)
+        services.grant_platform_access(payment)
 
         with pytest.raises(ValidationError, match="already has platform access"):
             services.initiate_payment(student=student)
@@ -171,14 +167,16 @@ class TestTheFlowItself:
     def test_the_double_charge_guard_survives_a_stale_instance(self, student, mock_config):
         """The guard reads the database, not the object it was handed.
 
-        `grant_platform_access` updates the row through its own fetch, so any
-        caller still holding an older StudentProfile sees has_platform_access
-        False. If the check trusted that, the student would be charged twice.
+        `grant_platform_access` updates the row through its own select_for_update
+        fetch, so a caller still holding an older StudentProfile sees
+        has_platform_access False. If the check trusted that, a granted student
+        could be charged twice.
         """
         from django.core.exceptions import ValidationError
 
         payment, _ = services.initiate_payment(student=student)
         services.verify_payment(payment.reference)
+        services.grant_platform_access(payment)
 
         assert student.has_platform_access is False, "the fixture instance is stale on purpose"
         with pytest.raises(ValidationError, match="already has platform access"):

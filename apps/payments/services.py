@@ -313,8 +313,11 @@ def mark_payment_successful(payment: Payment, result, *, source: str = "webhook"
         metadata={"source": source, "amount": str(payment.amount), "currency": payment.currency},
     )
 
-    if payment.purpose == Payment.Purpose.ACCESS_FEE and payment.student_id:
-        grant_platform_access(payment)
+    # The one-time platform access fee has been retired: billing is now the
+    # subscription alone (apps/billing fulfils SUBSCRIPTION payments via the
+    # payment_succeeded signal below). A confirmed ACCESS_FEE payment — only
+    # historical rows now — no longer unlocks anything. `grant_platform_access`
+    # is kept for a manual admin comp but is no longer called automatically.
 
     # Inside the transaction, so whatever a purpose unlocks (a Nasuru AI
     # subscription, say) happens exactly once with the payment's success.
