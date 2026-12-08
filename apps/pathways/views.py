@@ -127,12 +127,21 @@ class TodoView(APIView):
         body = TodoUpdateSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         candidate = candidate_services.get_or_create_candidate(request.user)
+        data = body.validated_data
         try:
             todo = services.set_todo(
-                candidate, todo_id, body.validated_data["version"], body.validated_data["done"]
+                candidate,
+                todo_id,
+                data["version"],
+                data["done"],
+                confirmed_via=data.get("confirmed_via", ""),
+                evidence_document_id=data.get("evidence_document"),
+                evidence_note=data.get("evidence_note", ""),
             )
         except Todo.DoesNotExist:
             return Response({"detail": "Not found.", "code": "not_found"}, status=status.HTTP_404_NOT_FOUND)
+        except services.InvalidEvidence as exc:
+            return _error(exc, status.HTTP_400_BAD_REQUEST)
         except services.TodoConflict as exc:
             return _error(exc, status.HTTP_409_CONFLICT, current=TodoSerializer(exc.todo).data)
         return Response(TodoSerializer(todo).data)
