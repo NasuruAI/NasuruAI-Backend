@@ -239,7 +239,7 @@ def test_switching_plans_resolves_the_old_todos(candidate, uk):
 def test_ticking_a_todo_is_compare_and_set(candidate, uk, django_user_model):
     services.choose(candidate, ["gb-skilled-worker"])
     todo = candidate.todos.first()
-    done = services.set_todo(candidate, todo.pk, todo.version, True)
+    done = services.set_todo(candidate, todo.pk, todo.version, True, confirmed_via="self")
     assert done.status == Todo.Status.DONE and done.done_at
     with pytest.raises(services.TodoConflict):
         services.set_todo(candidate, todo.pk, todo.version, False)
@@ -248,6 +248,82 @@ def test_ticking_a_todo_is_compare_and_set(candidate, uk, django_user_model):
     )
     with pytest.raises(Todo.DoesNotExist):
         services.set_todo(stranger, todo.pk, done.version, False)
+
+
+def make_document(candidate, kind="other", name="degree.pdf"):
+    """A minimal vault document, enough to be attached as evidence."""
+    from django.core.files.base import ContentFile
+
+    from apps.candidates.models import CandidateDocument
+
+    return CandidateDocument.objects.create(
+        candidate=candidate,
+        kind=kind,
+        file=ContentFile(b"%PDF-1.4 fake", name=name),
+        original_filename=name,
+        content_type="application/pdf",
+        size_bytes=12,
+        sha256="0" * 64,
+    )
+
+
+def test_marking_done_needs_a_way_it_was_confirmed(candidate, uk):
+    services.choose(candidate, ["gb-skilled-worker"])
+    todo = candidate.todos.first()
+    with pytest.raises(services.InvalidEvidence):
+        services.set_todo(candidate, todo.pk, todo.version, True)  # no confirmed_via
+
+
+def test_a_self_confirmation_records_provenance_and_a_date(candidate, uk):
+    services.choose(candidate, ["gb-skilled-worker"])
+    todo = candidate.todos.first()
+    done = services.set_todo(
+        candidate, todo.pk, todo.version, True, confirmed_via="self", evidence_note="I hold this."
+    )
+    assert done.confirmed_via == Todo.ConfirmedVia.SELF
+    assert done.evidence_note == "I hold this."
+    assert done.evidence_document is None and done.done_at
+
+
+def test_a_document_confirmation_must_be_the_candidates_own(candidate, uk, django_user_model):
+    services.choose(candidate, ["gb-skilled-worker"])
+    todo = candidate.todos.first()
+    stranger = candidate_services.get_or_create_candidate(
+        django_user_model.objects.create_user(email="s2@x.com", password="pass-word-1234")
+    )
+    theirs = make_document(stranger)
+    with pytest.raises(services.InvalidEvidence):
+        services.set_todo(
+            candidate, todo.pk, todo.version, True, confirmed_via="document", evidence_document_id=theirs.pk
+        )
+
+    mine = make_document(candidate)
+    done = services.set_todo(
+        candidate, todo.pk, todo.version, True, confirmed_via="document", evidence_document_id=mine.pk
+    )
+    assert done.confirmed_via == Todo.ConfirmedVia.DOCUMENT
+    assert done.evidence_document_id == mine.pk
+
+
+def test_reopening_a_todo_clears_its_evidence(candidate, uk):
+    services.choose(candidate, ["gb-skilled-worker"])
+    todo = candidate.todos.first()
+    mine = make_document(candidate)
+    done = services.set_todo(
+        candidate, todo.pk, todo.version, True, confirmed_via="document", evidence_document_id=mine.pk
+    )
+    reopened = services.set_todo(candidate, done.pk, done.version, False)
+    assert reopened.status == Todo.Status.OPEN
+    assert reopened.confirmed_via == "" and reopened.evidence_document is None
+    assert reopened.evidence_note == "" and reopened.done_at is None
+
+
+def test_an_unknown_gap_is_flagged_so_the_ui_can_offer_the_profile(candidate, uk):
+    """A gap the engine couldn't evaluate (a missing fact) is 'unknown': the UI
+    points at the profile, where updating it lets the gap auto-resolve."""
+    services.choose(candidate, ["gb-skilled-worker"])
+    # No facts yet, so the English/offer gaps are 'we don't know', not 'you lack it'.
+    assert candidate.todos.get(key="gb-skilled-worker:offer").is_unknown is True
 
 
 def test_a_plan_that_closes_asks_for_replanning(candidate, uk, source, ai_client):
@@ -296,12 +372,22 @@ def test_the_plan_api(ai_client, candidate, uk):
 
     plan = ai_client.get(f"{BASE}/me/plan/").json()
     todo = plan["todos"][0]
-    ticked = ai_client.patch(
+    # Done with no proof is refused; the UI must send how it was confirmed.
+    unproven = ai_client.patch(
         f"{BASE}/me/plan/todos/{todo['id']}/", {"version": todo["version"], "done": True}, format="json"
     )
+    assert unproven.status_code == 400
+    ticked = ai_client.patch(
+        f"{BASE}/me/plan/todos/{todo['id']}/",
+        {"version": todo["version"], "done": True, "confirmed_via": "self"},
+        format="json",
+    )
     assert ticked.json()["status"] == "done"
+    assert ticked.json()["confirmed_via"] == "self"
     stale = ai_client.patch(
-        f"{BASE}/me/plan/todos/{todo['id']}/", {"version": todo["version"], "done": False}, format="json"
+        f"{BASE}/me/plan/todos/{todo['id']}/",
+        {"version": todo["version"], "done": False},
+        format="json",
     )
     assert stale.status_code == 409
 

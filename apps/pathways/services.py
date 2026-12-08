@@ -55,6 +55,10 @@ class TodoConflict(PlanError):
         self.todo = todo
 
 
+class InvalidEvidence(PlanError):
+    code = "invalid_evidence"
+
+
 @dataclass
 class Step:
     code: str
@@ -306,7 +310,7 @@ def sync_todos(candidate, pathway: Pathway) -> None:
     (never deleted: the candidate sees what they achieved); gaps that reopen
     reopen their to-do. The stale-rule gap is ours to fix, not theirs.
     """
-    wanted: dict[str, tuple[str, str, int, Any]] = {}
+    wanted: dict[str, tuple[str, str, int, Any, bool]] = {}
     route_ids = dict(Route.objects.filter(code__in=pathway.codes).values_list("code", "pk"))
     order = 0
     for step in pathway.steps:
@@ -315,11 +319,17 @@ def sync_todos(candidate, pathway: Pathway) -> None:
                 continue
             order += 1
             detail = " Or: ".join(gap.get("alternatives") or [])
-            wanted[f"{step.code}:{gap['key']}"] = (gap["text"], detail, order, route_ids.get(step.code))
+            wanted[f"{step.code}:{gap['key']}"] = (
+                gap["text"],
+                detail,
+                order,
+                route_ids.get(step.code),
+                bool(gap.get("unknown")),
+            )
 
     now = timezone.now()
     existing = {todo.key: todo for todo in candidate.todos.select_for_update()}
-    for key, (title, detail, order, route_id) in wanted.items():
+    for key, (title, detail, order, route_id, unknown) in wanted.items():
         todo = existing.get(key)
         if todo is None:
             try:
@@ -331,11 +341,12 @@ def sync_todos(candidate, pathway: Pathway) -> None:
                         detail=detail,
                         route_id=route_id,
                         sort_order=order,
+                        is_unknown=unknown,
                     )
             except IntegrityError:
                 pass  # created concurrently; the next sync reconciles it
         else:
-            changes = {"title": title, "detail": detail, "sort_order": order}
+            changes = {"title": title, "detail": detail, "sort_order": order, "is_unknown": unknown}
             if todo.status == Todo.Status.RESOLVED:
                 changes["status"] = Todo.Status.OPEN
             Todo.objects.filter(pk=todo.pk).update(version=F("version") + 1, updated_at=now, **changes)
@@ -344,13 +355,55 @@ def sync_todos(candidate, pathway: Pathway) -> None:
     ).update(status=Todo.Status.RESOLVED, version=F("version") + 1, updated_at=now)
 
 
-def set_todo(candidate, todo_id, expected_version: int, done: bool) -> Todo:
+def set_todo(
+    candidate,
+    todo_id,
+    expected_version: int,
+    done: bool,
+    *,
+    confirmed_via: str = "",
+    evidence_document_id=None,
+    evidence_note: str = "",
+) -> Todo:
+    """Mark a to-do done (with proof) or re-open it.
+
+    Self-service, so "done" is never a bare tick: it carries *how* it was
+    confirmed — a vault ``document`` (validated to belong to the candidate) or an
+    explicit ``self`` attestation — plus an optional note and the ``done_at``
+    stamp the UI shows as "confirmed on …". Re-opening clears all of it. A gap the
+    engine can close from the profile never comes through here; it becomes
+    RESOLVED in ``sync_todos`` instead.
+    """
     now = timezone.now()
+    if done:
+        if confirmed_via not in Todo.ConfirmedVia.values:
+            raise InvalidEvidence("Say how this is confirmed: a document or your own confirmation.")
+        if confirmed_via == Todo.ConfirmedVia.DOCUMENT:
+            from apps.candidates.models import CandidateDocument
+
+            owned = CandidateDocument.objects.filter(pk=evidence_document_id, candidate=candidate).exists()
+            if not owned:
+                raise InvalidEvidence("Attach one of your own documents as evidence.")
+        else:
+            evidence_document_id = None  # a self-confirmation carries no file
+        fields = {
+            "status": Todo.Status.DONE,
+            "done_at": now,
+            "confirmed_via": confirmed_via,
+            "evidence_document_id": evidence_document_id,
+            "evidence_note": evidence_note.strip()[:300],
+        }
+    else:
+        fields = {
+            "status": Todo.Status.OPEN,
+            "done_at": None,
+            "confirmed_via": "",
+            "evidence_document_id": None,
+            "evidence_note": "",
+        }
+
     updated = Todo.objects.filter(pk=todo_id, candidate=candidate, version=expected_version).update(
-        status=Todo.Status.DONE if done else Todo.Status.OPEN,
-        done_at=now if done else None,
-        version=F("version") + 1,
-        updated_at=now,
+        version=F("version") + 1, updated_at=now, **fields
     )
     if not updated:
         todo = Todo.objects.filter(pk=todo_id, candidate=candidate).first()

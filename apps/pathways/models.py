@@ -71,6 +71,14 @@ class Todo(BaseModel):
         DONE = "done", "Done"
         RESOLVED = "resolved", "No longer needed"
 
+    class ConfirmedVia(models.TextChoices):
+        """How a candidate backed "done" — so the UI can show provenance instead
+        of an unprovable tick. ``PROFILE`` isn't set here: a gap the engine
+        closes from the profile becomes RESOLVED through ``sync_todos``."""
+
+        DOCUMENT = "document", "A document from the vault"
+        SELF = "self", "Confirmed by the candidate"
+
     candidate = models.ForeignKey("candidates.Candidate", on_delete=models.CASCADE, related_name="todos")
     key = models.CharField(max_length=160, help_text="route code + gap key; stable across recomputes.")
     title = models.CharField(max_length=300)
@@ -82,6 +90,22 @@ class Todo(BaseModel):
     sort_order = models.PositiveSmallIntegerField(default=100)
     done_at = models.DateTimeField(null=True, blank=True)
     version = models.PositiveIntegerField(default=1)
+
+    # Whether the gap is "we're missing a fact about you" (profile can close it
+    # for real) rather than "you genuinely don't have this yet". Drives the UI's
+    # "Update your profile" vs "Attach a document / Confirm" affordance.
+    is_unknown = models.BooleanField(default=False)
+    # Proof behind a DONE todo (self-service): how it was confirmed, the backing
+    # vault document if any, and an optional note. Cleared when re-opened.
+    confirmed_via = models.CharField(max_length=10, choices=ConfirmedVia.choices, blank=True)
+    evidence_document = models.ForeignKey(
+        "candidates.CandidateDocument",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    evidence_note = models.CharField(max_length=300, blank=True)
 
     class Meta:
         ordering = ("status", "sort_order", "created_at")

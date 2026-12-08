@@ -29,7 +29,7 @@ def test_two_devices_ticking_one_todo_tick_it_once(candidate, run_concurrently):
     def tick(i):
         try:
             with transaction.atomic():
-                services.set_todo(candidate, todo.pk, todo.version, True)
+                services.set_todo(candidate, todo.pk, todo.version, True, confirmed_via="self")
             return "ok"
         except services.TodoConflict:
             return "conflict"
