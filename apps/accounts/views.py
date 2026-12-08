@@ -44,6 +44,11 @@ class SignupView(APIView):
     gets scraped and spammed (plan §10)."""
 
     permission_classes = [AllowAny]
+    # No session auth on a pre-auth endpoint: the request carries no Bearer
+    # token, so DRF's SessionAuthentication would pick up any stray `sessionid`
+    # cookie (e.g. from Django admin on this domain) and enforce CSRF, turning a
+    # normal signup into a 403. JWT is issued here, not required to reach it.
+    authentication_classes: list = []
     throttle_scope = "signup"
 
     @extend_schema(request=SignupSerializer, responses={201: UserSerializer})
@@ -61,6 +66,9 @@ class SignupView(APIView):
 
 class LoginView(APIView):
     permission_classes = [AllowAny]
+    # See SignupView: opt out of SessionAuthentication so a stray `sessionid`
+    # cookie can't trigger a CSRF PermissionDenied (403 "forbidden") on login.
+    authentication_classes: list = []
     throttle_scope = "login"
 
     @extend_schema(request=LoginSerializer, responses={200: UserSerializer})
@@ -93,6 +101,7 @@ class LoginView(APIView):
 
 class VerifyEmailView(APIView):
     permission_classes = [AllowAny]
+    authentication_classes: list = []  # pre-auth: avoid SessionAuthentication CSRF (see SignupView)
 
     @extend_schema(
         request=inline_serializer("VerifyEmail", {"token": serializers.CharField()}),
@@ -122,6 +131,7 @@ class ResendVerificationView(APIView):
 
 class PasswordResetRequestView(APIView):
     permission_classes = [AllowAny]
+    authentication_classes: list = []  # pre-auth: avoid SessionAuthentication CSRF (see SignupView)
     throttle_scope = "password_reset"
 
     @extend_schema(
@@ -142,6 +152,7 @@ class PasswordResetRequestView(APIView):
 
 class PasswordResetConfirmView(APIView):
     permission_classes = [AllowAny]
+    authentication_classes: list = []  # pre-auth: avoid SessionAuthentication CSRF (see SignupView)
 
     @extend_schema(
         request=PasswordResetConfirmSerializer,

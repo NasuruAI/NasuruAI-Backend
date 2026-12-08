@@ -112,6 +112,25 @@ class TestLogin:
             "code": "invalid_credentials",
         }
 
+    def test_login_works_with_a_stale_session_cookie(self, student, no_throttling):
+        """A leftover Django session (e.g. from the admin on this domain) must not
+        make email login fail. The login POST carries no Bearer token, so without
+        opting out of SessionAuthentication it would enforce CSRF and return a
+        403 "forbidden" — the bug a normal user hit signing in."""
+        from rest_framework.test import APIClient
+
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(student.user)  # a real sessionid cookie, no CSRF token
+
+        response = client.post(
+            "/api/auth/login/",
+            {"email": student.user.email, "password": PASSWORD},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.json()
+        assert "tokens" in response.json()
+
     def test_password_alone_stops_at_mfa_required(self, api, student, no_throttling):
         enrol(api, student.user)
         api.force_authenticate(user=None)
