@@ -36,7 +36,7 @@ WORKDIR /app
 # `apt-get upgrade` keeps shipping packages from before a new Debian security
 # release, and Trivy fails the build on fixes that are already available (e.g.
 # the openssl QUIC DoS fixes in 3.5.10-1~deb13u1). Bump it when that happens.
-ARG APT_SNAPSHOT=2026-12-04
+ARG APT_SNAPSHOT=2026-12-10
 RUN echo "apt snapshot: ${APT_SNAPSHOT}" \
     && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
         build-essential libpq-dev curl \
