@@ -170,6 +170,39 @@ def test_costs_convert_to_naira_and_keep_proof_of_funds_apart(candidate, uk, sou
     assert all(item["source_url"] == source.url for item in cost["items"])
 
 
+def test_seed_route_costs_prices_the_german_routes(db):
+    """The seed command turns "not priced yet" into real, converted figures,
+    with the blocked account kept apart from spend, and is idempotent."""
+    from django.core.management import call_command
+
+    oc = make_route("de-opportunity-card", family="job_seeker", months=4, order=20, country="DE")
+    make_route("de-blue-card", pr=True, months=5, order=10, country="DE", family="work")
+
+    call_command("seed_route_costs")
+
+    cost = services.pathway_cost([oc.pk])
+    rate = Decimal("1650")
+    # The blocked account (€1,091 × 12) is proof of funds: shown, not spent.
+    assert cost["proof_of_funds_ngn"] == str(Decimal("1091") * 12 * rate)
+    # Visa + recognition + flight are spend; the optional language test is left out.
+    assert cost["spend_ngn"] == str((Decimal("75") + Decimal("208") + Decimal("372")) * rate)
+    assert cost["complete"] is True
+
+    call_command("seed_route_costs")  # idempotent: no duplicate rows
+    assert RouteCost.objects.filter(route=oc).count() == 5
+
+
+def test_seeded_costs_are_stale_until_a_researcher_verifies_them(db):
+    """Secondary-source figures must not read as verified fact (seed_rules rule)."""
+    from django.core.management import call_command
+
+    make_route("de-blue-card", pr=True, months=5, order=10, country="DE", family="work")
+    call_command("seed_route_costs")
+
+    assert RouteCost.objects.filter(route__code="de-blue-card").exists()
+    assert all(c.is_stale for c in RouteCost.objects.filter(route__code="de-blue-card"))
+
+
 def test_uncosted_routes_and_missing_rates_are_reported_not_hidden(uk, source):
     RouteCost.objects.create(
         route=uk["student"],
