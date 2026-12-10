@@ -61,8 +61,8 @@ def test_compare_lists_all_seven_countries(ai_client, candidate, seeded):
     rows = ai_client.get(f"{BASE}/me/compare/").json()
     assert {row["country"] for row in rows} == {"DE", "GB", "CA", "IE", "NL", "CH", "US"}
     germany = next(row for row in rows if row["country"] == "DE")
-    assert germany["best_route"]["code"] in {"de-blue-card", "de-opportunity-card"}
-    assert sum(germany["counts"].values()) == 2
+    assert germany["best_route"]["code"] in {"de-blue-card", "de-opportunity-card", "de-ausbildung"}
+    assert sum(germany["counts"].values()) == 3  # Blue Card, Opportunity Card, Ausbildung
     canada = next(row for row in rows if row["country"] == "CA")
     assert canada["best_status"] is None  # no routes seeded yet: said, not hidden
 
