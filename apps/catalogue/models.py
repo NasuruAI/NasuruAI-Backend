@@ -19,6 +19,7 @@ class Institution(SourcedModel, BaseModel):
         UNIVERSITY = "university", "University"
         APPLIED = "applied_sciences", "University of applied sciences"
         COLLEGE = "college", "College"
+        TRAINING = "training", "Vocational training provider"
         OTHER = "other", "Other"
 
     name = models.CharField(max_length=300)
@@ -51,6 +52,7 @@ class Institution(SourcedModel, BaseModel):
 class Programme(SourcedModel, BaseModel):
     class Level(models.TextChoices):
         FOUNDATION = "foundation", "Foundation"
+        VOCATIONAL = "vocational", "Vocational training (Ausbildung)"
         DIPLOMA = "diploma", "Diploma or certificate"
         BACHELOR = "bachelor", "Bachelor's"
         MASTER = "master", "Master's"
@@ -82,6 +84,14 @@ class Programme(SourcedModel, BaseModel):
     )
     pgwp_eligible = models.BooleanField(null=True, blank=True, help_text="Canada: PGWP-eligible programme.")
     shortage_subject = models.BooleanField(default=False, help_text="On the destination's shortage list.")
+    recommended = models.BooleanField(
+        default=False, help_text="A curated 'go for this one' pick (e.g. the nursing Ausbildung)."
+    )
+    training_pay = models.CharField(
+        max_length=80,
+        blank=True,
+        help_text='Monthly training salary for a paid route, e.g. "€1,340–1,500/month". Blank for study.',
+    )
     is_active = models.BooleanField(default=True)
 
     class Meta:

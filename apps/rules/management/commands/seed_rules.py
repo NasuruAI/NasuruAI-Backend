@@ -213,6 +213,56 @@ ROUTES: list[dict[str, Any]] = [
         ],
     },
     {
+        "code": "de-ausbildung",
+        "country": "DE",
+        "name": "Vocational training (Ausbildung)",
+        "family": "vocational",
+        # Paid, employer-based training that leads to a recognised qualification
+        # and, after a few years of work, to settlement — so it is a PR path.
+        "leads_to_pr": True,
+        "months": 6,
+        "source": "https://www.make-it-in-germany.com/en/visa-residence/types/vocational-training",
+        "order": 25,
+        "rules": [
+            (
+                "german_b2",
+                "",
+                "German at CEFR B2",
+                {">=": [{"var": "german.cefr_rank"}, 4]},
+                None,
+                "",
+                (
+                    "German at CEFR B2 — the level nursing and most Ausbildung schools require "
+                    "(a Goethe or telc certificate proves it)."
+                ),
+                True,
+            ),
+            (
+                "training_place",
+                "",
+                "A training contract (Ausbildungsvertrag)",
+                OFFER_EXISTS,
+                None,
+                "",
+                (
+                    "A training contract (Ausbildungsvertrag) with a German employer — this is what "
+                    "the visa is issued for. Our recommended programmes show who is hiring."
+                ),
+                True,
+            ),
+            (
+                "school_qualification",
+                "",
+                "A completed secondary-school qualification",
+                {">=": [{"var": "education.highest_rank"}, 1]},
+                None,
+                "",
+                "A completed secondary-school qualification (SSCE/WAEC or above).",
+                True,
+            ),
+        ],
+    },
+    {
         "code": "us-f1",
         "country": "US",
         "name": "F-1 student visa",
@@ -342,6 +392,8 @@ class Command(BaseCommand):
                 "gb-student": ["gb-graduate"],
                 "gb-graduate": ["gb-skilled-worker"],
                 "de-opportunity-card": ["de-blue-card"],
+                # After qualifying, an Ausbildung graduate can move into skilled work.
+                "de-ausbildung": ["de-blue-card"],
             }
             for code, targets in links.items():
                 Route.objects.get(code=code).leads_to.set(Route.objects.filter(code__in=targets))

@@ -50,6 +50,12 @@ SOURCES = {
         "Federal Government of Germany",
         K.OFFICIAL_PAGE,
     ),
+    "miig_ausbildung": (
+        "Vocational training / Ausbildung (Make it in Germany)",
+        "https://www.make-it-in-germany.com/en/visa-residence/types/vocational-training",
+        "Federal Government of Germany",
+        K.OFFICIAL_PAGE,
+    ),
     "zab": (
         "ZAB Statement of Comparability (fees)",
         "https://www.kmk.org/zab/central-office-for-foreign-education/statement-of-comparability-for-foreign-higher-education-qualifications.html",
@@ -162,6 +168,53 @@ COSTS = [
         False,
     ),
     ("de-blue-card", "flight", Cat.TRAVEL, "Flight to Germany (one way)", "372", "EUR", Per.ONCE, 1, False),
+    # Vocational training (Ausbildung): paid training, so no blocked account — the
+    # training salary (nursing ~€1,340/mo) covers the funds requirement. The real
+    # cost is reaching B2 German before you start.
+    (
+        "de-ausbildung",
+        "miig_ausbildung",
+        Cat.VISA_FEE,
+        "National (D) visa fee",
+        "75",
+        "EUR",
+        Per.ONCE,
+        1,
+        False,
+    ),
+    (
+        "de-ausbildung",
+        "goethe_ng",
+        Cat.TEST,
+        "German course to B2 (Goethe, A1–B2)",
+        "600000",
+        "NGN",
+        Per.ONCE,
+        1,
+        False,
+    ),
+    (
+        "de-ausbildung",
+        "goethe_ng",
+        Cat.TEST,
+        "German exam (Goethe-Zertifikat B2)",
+        "160000",
+        "NGN",
+        Per.ONCE,
+        1,
+        False,
+    ),
+    (
+        "de-ausbildung",
+        "flight",
+        Cat.TRAVEL,
+        "Flight to Germany (one way)",
+        "372",
+        "EUR",
+        Per.ONCE,
+        1,
+        False,
+    ),
 ]
 
 # One euro in naira. A card rate (what a naira card is actually charged), a few

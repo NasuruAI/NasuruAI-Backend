@@ -91,6 +91,7 @@ LOCAL_APPS = [
     "apps.tracking",
     "apps.guidance",
     "apps.coaching",
+    "apps.gamification",
     "apps.ops",
 ]
 

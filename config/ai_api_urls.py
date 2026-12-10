@@ -14,6 +14,7 @@ from apps.candidates import views as candidate_views
 from apps.catalogue import views as catalogue_views
 from apps.coaching import views as coaching_views
 from apps.core import ai_api
+from apps.gamification import views as gamification_views
 from apps.guidance import views as guidance_views
 from apps.ingestion import views as ingestion_views
 from apps.jobs import views as job_views
@@ -169,6 +170,8 @@ urlpatterns = [
     path("me/plan/todos/", pathway_views.TodoListView.as_view(), name="me-todos"),
     path("me/plan/todos/<uuid:todo_id>/", pathway_views.TodoView.as_view(), name="me-todo"),
     path("me/plan/share/", pathway_views.ShareLinkView.as_view(), name="me-plan-share"),
+    path("me/journey/", gamification_views.JourneyView.as_view(), name="me-journey"),
+    path("me/journey/seen/", gamification_views.JourneySeenView.as_view(), name="me-journey-seen"),
     path("share/<str:token>/", pathway_views.SharedPlanView.as_view(), name="shared-plan"),
     # Subscriptions (M0-5, M0-6).
     path("plans/", billing_views.PlansView.as_view(), name="plans"),
