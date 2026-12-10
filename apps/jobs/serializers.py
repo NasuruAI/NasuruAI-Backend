@@ -415,4 +415,5 @@ class JobOfferGuideSerializer(serializers.Serializer):
     checked_on = serializers.DateField(allow_null=True)
     steps = GuideStepSerializer(many=True)
     red_flags = serializers.ListField(child=serializers.CharField())
+    portals = GuideSourceSerializer(many=True, help_text="Official places to find real openings.")
     rules = serializers.ListField(child=serializers.CharField())

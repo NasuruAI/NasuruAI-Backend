@@ -200,6 +200,7 @@ def test_each_result_carries_flags_intake_and_source(ai_client, candidate, uk):
     assert top["flags"]["pgwp_eligible"] is None  # a Canadian flag, not asked of a UK course
     assert top["next_intake"] == {"starts_on": "2027-09-20", "deadline": "2027-06-30", "note": ""}
     assert top["source"]["url"] == "https://data.example.gov/"
+    assert top["german_level"] == ""  # a UK course has no German-level gate
 
 
 def test_detail_explains_every_requirement(ai_client, candidate, uk):
