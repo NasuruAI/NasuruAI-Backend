@@ -192,6 +192,20 @@ def test_seed_route_costs_prices_the_german_routes(db):
     assert RouteCost.objects.filter(route=oc).count() == 5
 
 
+def test_seed_route_costs_prices_the_ausbildung_route_without_a_blocked_account(db):
+    """Ausbildung is paid, so the training salary covers funds — no blocked account."""
+    from django.core.management import call_command
+
+    ab = make_route("de-ausbildung", pr=True, months=6, order=25, country="DE", family="vocational")
+    call_command("seed_route_costs")
+
+    cost = services.pathway_cost([ab.pk])
+    assert cost["proof_of_funds_ngn"] == "0"  # the selling point: no blocked account
+    assert Decimal(cost["spend_ngn"]) > 0  # visa, German course + exam, flight are priced
+    # The German course to B2 is the real cost, in naira (no conversion needed).
+    assert RouteCost.objects.filter(route=ab, category="test").count() == 2
+
+
 def test_seeded_costs_are_stale_until_a_researcher_verifies_them(db):
     """Secondary-source figures must not read as verified fact (seed_rules rule)."""
     from django.core.management import call_command

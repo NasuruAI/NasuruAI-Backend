@@ -52,6 +52,13 @@ SOURCES = [
         "Federal Government of Germany",
         K.OFFICIAL_PAGE,
     ),
+    (
+        "DE",
+        "Vocational training / Ausbildung (Make it in Germany)",
+        "https://www.make-it-in-germany.com/en/visa-residence/types/vocational-training",
+        "Federal Government of Germany",
+        K.OFFICIAL_PAGE,
+    ),
     # Alternative German government sources (less likely to be blocked by WAF)
     (
         "DE",

@@ -580,3 +580,22 @@ def test_import_upserts_and_reports_bad_rows(tmp_path, source):
             "--source-url",
             "https://x",
         )
+
+
+def test_seed_vocational_programs_adds_the_nursing_ausbildung(db):
+    """The curated Ausbildung set leads with nursing (recommended), paid, B2."""
+    call_command("seed_vocational_programs")
+
+    vocational = Programme.objects.filter(level=Programme.Level.VOCATIONAL)
+    assert vocational.count() >= 6
+    nursing = vocational.get(recommended=True)
+    assert "Nursing" in nursing.name
+    assert nursing.training_pay  # it is paid, not tuition
+    assert nursing.tuition_amount == 0
+    assert nursing.requirements.get(kind=Requirement.Kind.GERMAN_LEVEL).value == "B2"
+    assert nursing.intakes.exists()
+    # Seeded stale until a researcher verifies the pay and levels.
+    assert nursing.is_stale
+
+    call_command("seed_vocational_programs")  # idempotent
+    assert Programme.objects.filter(level=Programme.Level.VOCATIONAL, recommended=True).count() == 1

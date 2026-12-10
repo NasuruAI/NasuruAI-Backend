@@ -106,6 +106,8 @@ class CatalogueProgrammeSerializer(serializers.ModelSerializer):
             "post_study_work",
             "pgwp_eligible",
             "shortage_subject",
+            "recommended",
+            "training_pay",
             "is_active",
             "requirements",
             "intakes",
@@ -293,6 +295,8 @@ class ProgrammeResultSerializer(serializers.Serializer):
     language = serializers.CharField()
     duration_months = serializers.IntegerField()
     url = serializers.CharField(allow_blank=True)
+    recommended = serializers.BooleanField()
+    training_pay = serializers.CharField(allow_blank=True)
     institution = InstitutionRefSerializer()
     admissibility = serializers.ChoiceField(choices=["admissible", "maybe", "not_admissible"])
     cost = ProgrammeCostSerializer()
@@ -348,6 +352,8 @@ def programme_result(programme: Programme, evaluated: dict, *, detail: bool = Fa
         "language": programme.language,
         "duration_months": programme.duration_months,
         "url": programme.url,
+        "recommended": programme.recommended,
+        "training_pay": programme.training_pay,
         "institution": {
             "id": str(institution.pk),
             "name": institution.name,
