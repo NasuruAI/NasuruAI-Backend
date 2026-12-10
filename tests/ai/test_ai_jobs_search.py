@@ -352,6 +352,28 @@ def test_the_uk_guide_cites_gov_uk_and_other_countries_say_steps_are_not_written
         for source in step["sources"]
     )
     assert any("electronic record" in step["detail"] for step in uk.data["steps"])
-    germany = client.get(f"{BASE}/guide/job-offer/", {"country": "DE"}).data
-    assert germany["steps_written"] is False and germany["steps"] == [] and germany["rules"]
+    # A destination we haven't written yet gets the rules that hold everywhere.
+    canada = client.get(f"{BASE}/guide/job-offer/", {"country": "CA"}).data
+    assert canada["steps_written"] is False and canada["steps"] == [] and canada["rules"]
+    assert canada["portals"] == []
     assert client.get(f"{BASE}/guide/job-offer/", {"country": "FR"}).status_code == 400
+
+
+def test_the_germany_guide_covers_ausbildung_with_portals_to_find_real_training_places(client):
+    germany = client.get(f"{BASE}/guide/job-offer/", {"country": "DE"})
+    assert germany.status_code == 200 and germany.data["steps_written"] is True
+    data = germany.data
+    assert data["checked_on"] and len(data["steps"]) >= 4
+    # Every step cites Make it in Germany, the official portal.
+    assert all(
+        source["url"].startswith("https://www.make-it-in-germany.com/")
+        for step in data["steps"]
+        for source in step["sources"]
+    )
+    # The route's own hook: a real Ausbildung pays you — you never pay for the place.
+    assert any("never pay" in flag for flag in data["red_flags"])
+    assert any("B2" in step["detail"] for step in data["steps"])
+    # Candidates get sourced links to where real openings live, incl. the official
+    # Bundesagentur für Arbeit training search.
+    assert len(data["portals"]) >= 2
+    assert any("arbeitsagentur.de" in portal["url"] for portal in data["portals"])

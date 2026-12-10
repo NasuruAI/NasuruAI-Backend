@@ -21,6 +21,11 @@ GOV_UK_SPONSOR_GUIDANCE = (
     "workers-and-temporary-workers-guidance-for-sponsors-part-2-sponsor-a-worker"
 )
 
+MIIG_VOCATIONAL = "https://www.make-it-in-germany.com/en/visa-residence/types/vocational-training"
+MIIG_FIND_TRAINING = "https://www.make-it-in-germany.com/en/looking-for-foreign-professionals/training"
+MIIG_JOBS = "https://www.make-it-in-germany.com/en/looking-for-foreign-professionals/jobs"
+BA_AUSBILDUNG_SEARCH = "https://web.arbeitsagentur.de/ausbildungssuche"
+
 #: The UK Skilled Worker route, from GOV.UK.
 _GB = {
     "route": "Skilled Worker visa",
@@ -80,6 +85,75 @@ _GB = {
     ],
 }
 
+#: Germany: the vocational-training (Ausbildung) offer process, from Make it in
+#: Germany. Ausbildung is paid, employer-based training — the employer offers you
+#: the place and you never pay for it — with German at B2 (B1 for some trades) the
+#: real gate. The visa fee is paid to the German mission, not to anyone else.
+_DE = {
+    "route": "Working in Germany (incl. vocational training / Ausbildung)",
+    "checked_on": date(2026, 12, 10),
+    "steps": [
+        {
+            "title": "An employer offers you a training place — you don't pay for it",
+            "detail": (
+                "In the Ausbildung route a German employer takes you on and you sign a training "
+                "contract (Ausbildungsvertrag). The training is paid: nursing trainees earn about "
+                "€1,340–1,500 a month. You never pay an employer, school or agent for the place."
+            ),
+            "sources": [{"name": "Make it in Germany: Vocational training", "url": MIIG_VOCATIONAL}],
+        },
+        {
+            "title": "You reach German at B2 (B1 for some trades) first",
+            "detail": (
+                "Nursing and most Ausbildung schools require German at CEFR B2, proven with a Goethe "
+                "or telc certificate; a few trades start at B1. This is the real gate, so plan the "
+                "language course before anything else."
+            ),
+            "sources": [{"name": "Make it in Germany: Vocational training", "url": MIIG_VOCATIONAL}],
+        },
+        {
+            "title": "You apply for the visa at the German mission — fees go to the mission",
+            "detail": (
+                "With the training contract you apply for the vocational-training visa at the German "
+                "embassy or consulate in Nigeria. The national (D) visa fee is about €75, paid to the "
+                "mission when you apply — not in cash to an employer, school or 'agent'."
+            ),
+            "sources": [{"name": "Make it in Germany: Vocational training", "url": MIIG_VOCATIONAL}],
+        },
+        {
+            "title": "Training leads to recognised, skilled work",
+            "detail": (
+                "You qualify in a recognised occupation and, after a few years of work, can move to a "
+                "residence permit for skilled workers and towards settlement. The salary covers your "
+                "living costs, so there is usually no blocked account to fund."
+            ),
+            "sources": [
+                {"name": "Make it in Germany: Vocational training", "url": MIIG_VOCATIONAL},
+                {"name": "Make it in Germany: Find trained professionals", "url": MIIG_FIND_TRAINING},
+            ],
+        },
+    ],
+    "red_flags": [
+        (
+            "You're asked to pay for an Ausbildungsplatz or a training contract — a real Ausbildung "
+            "pays you, you never pay for the place."
+        ),
+        "An 'agent' promises a guaranteed training place for a fee, before any interview or German test.",
+        (
+            "You're told to send the visa fee in cash or to a personal account — the visa fee is paid "
+            "to the German mission when you apply."
+        ),
+    ],
+    "portals": [
+        {"name": "Make it in Germany: Vocational training openings", "url": MIIG_FIND_TRAINING},
+        {"name": "Bundesagentur für Arbeit: Ausbildung search (official)", "url": BA_AUSBILDUNG_SEARCH},
+        {"name": "Make it in Germany: Jobs", "url": MIIG_JOBS},
+    ],
+}
+
+#: Countries with a written offer guide, each a module-level dict above.
+_WRITTEN = {"GB": _GB, "DE": _DE}
+
 #: True wherever the job is. Not tied to one country's guidance.
 RULES = [
     "Never pay an employer or a recruiter for a job, a sponsorship or a visa.",
@@ -92,17 +166,18 @@ RULES = [
 def job_offer(country: str) -> dict:
     """The process for one destination: steps where we've written them, and the rules everywhere."""
     country = (country or "").upper()
-    written = country == "GB"
+    guide = _WRITTEN.get(country)
     body = {
         "country": country,
         "country_name": DESTINATIONS.get(country, country),
-        "steps_written": written,
+        "steps_written": guide is not None,
         "route": "",
         "checked_on": None,
         "steps": [],
         "red_flags": [],
+        "portals": [],
         "rules": RULES,
     }
-    if written:
-        body.update(_GB)
+    if guide is not None:
+        body.update(guide)
     return body

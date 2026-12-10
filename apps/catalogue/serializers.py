@@ -297,6 +297,9 @@ class ProgrammeResultSerializer(serializers.Serializer):
     url = serializers.CharField(allow_blank=True)
     recommended = serializers.BooleanField()
     training_pay = serializers.CharField(allow_blank=True)
+    german_level = serializers.CharField(
+        allow_blank=True, help_text='The required German level (CEFR), e.g. "B2". Blank if none.'
+    )
     institution = InstitutionRefSerializer()
     admissibility = serializers.ChoiceField(choices=["admissible", "maybe", "not_admissible"])
     cost = ProgrammeCostSerializer()
@@ -344,6 +347,10 @@ class ProgrammeSearchResponseSerializer(serializers.Serializer):
 
 def programme_result(programme: Programme, evaluated: dict, *, detail: bool = False) -> dict:
     institution = programme.institution
+    german = next(
+        (req.value for req in programme.requirements.all() if req.kind == Requirement.Kind.GERMAN_LEVEL),
+        None,
+    )
     data = {
         "id": str(programme.pk),
         "name": programme.name,
@@ -354,6 +361,7 @@ def programme_result(programme: Programme, evaluated: dict, *, detail: bool = Fa
         "url": programme.url,
         "recommended": programme.recommended,
         "training_pay": programme.training_pay,
+        "german_level": str(german) if german else "",
         "institution": {
             "id": str(institution.pk),
             "name": institution.name,
