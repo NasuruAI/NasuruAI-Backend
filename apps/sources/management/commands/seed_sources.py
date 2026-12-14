@@ -102,6 +102,15 @@ SOURCES = [
         "BQ-Portal (Federal Government of Germany)",
         K.OFFICIAL_PAGE,
     ),
+    # Detail pages the route guides link out to, used by the grounded Q&A as
+    # reference sources (family reunification answers "can my spouse work?").
+    (
+        "DE",
+        "Family reunification (Make it in Germany)",
+        "https://www.make-it-in-germany.com/en/visa-residence/family-reunification",
+        "Federal Government of Germany",
+        K.OFFICIAL_PAGE,
+    ),
     # Canada
     (
         "CA",

@@ -18,7 +18,7 @@ class RouteAdmin(admin.ModelAdmin):
     list_display = ("code", "country", "name", "family", "leads_to_pr", "is_active")
     list_filter = ("country", "family", "is_active")
     search_fields = ("code", "name")
-    filter_horizontal = ("leads_to",)
+    filter_horizontal = ("leads_to", "reference_sources")
     inlines = [RuleVersionInline]
 
 
