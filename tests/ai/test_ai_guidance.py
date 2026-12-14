@@ -164,6 +164,61 @@ def test_only_the_verified_sentences_are_kept_and_the_answer_says_so(ai_client, 
     assert data["answer"] == "You need a job offer first." and data["partial"] is True
 
 
+def test_the_verbatim_check_sees_through_the_pages_typography(route):
+    """A quote is kept when only its typography differs from the page — the model
+    copies the words but straightens a curly quote, an en dash, a non-breaking
+    space — yet a quote with a word the page doesn't have is still dropped."""
+    source = route.guide_source
+    source.normalized_text = "Examples include “Master craftsman” training – a tertiary qualification."
+    source.save(update_fields=["normalized_text"])
+
+    faithful = ask.Answer(
+        answerable=True,
+        claims=[
+            ask.Claim(
+                sentence="Master craftsman training counts.",
+                source_id=str(source.pk),
+                quote='Examples include "Master craftsman" training - a tertiary qualification.',
+            )
+        ],
+    )
+    kept, problems = ask.verify(faithful, [source])
+    assert len(kept) == 1 and not problems
+
+    invented = ask.Answer(
+        answerable=True,
+        claims=[
+            ask.Claim(
+                sentence="…",
+                source_id=str(source.pk),
+                quote='Examples include "Master craftsman" apprenticeship training.',
+            )
+        ],
+    )
+    kept, problems = ask.verify(invented, [source])
+    assert kept == [] and problems
+
+
+def test_reference_sources_widen_the_corpus_once_they_have_text(route):
+    """A route's reference pages (the detail pages its guide links out to) join
+    the Q&A corpus — but only once the change-watch has fetched them, so a
+    freshly-linked, not-yet-fetched page never empties into a blank quote."""
+    fetched = Source.objects.create(
+        name="Family reunification",
+        url="https://www.example.gov/family",
+        normalized_text="Family members of an EU Blue Card holder may take up any employment in Germany.",
+        content_hash="fr1",
+    )
+    not_fetched_yet = Source.objects.create(
+        name="Recognition portal", url="https://www.example.gov/recognition", content_hash=""
+    )
+    route.reference_sources.add(fetched, not_fetched_yet)
+
+    names = {s.name for s in ask.sources_for(route)}
+    assert "Family reunification" in names
+    assert "Recognition portal" not in names
+
+
 def test_the_same_question_is_answered_once_until_the_page_changes(ai_client, route, fake_llm):
     source = route.guide_source
     good = {

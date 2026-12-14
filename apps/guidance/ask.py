@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 
 from django.conf import settings
 from pydantic import BaseModel, ConfigDict
@@ -68,7 +69,18 @@ GROUNDING_SYSTEM_PROMPT = """You check whether each answer sentence is directly 
 
 
 def _normal(text: str) -> str:
-    return " ".join(text.lower().split())
+    """A word-skeleton for the verbatim check: NFKC-folded, lower-cased, with
+    every run of non-word characters collapsed to a single space.
+
+    The model copies a quote word for word but routinely normalises the page's
+    typography on the way — a curly quote becomes a straight one, an en dash a
+    hyphen, a non-breaking space an ordinary one — and some stored pages carry a
+    U+FFFD from a bad decode where such a character stood. Comparing on the words
+    alone lets a faithful quote match the page it came from through all of that,
+    while a quote whose *words* aren't on the page still fails. (The same folding
+    the question normaliser already uses.)"""
+    text = unicodedata.normalize("NFKC", text).lower()
+    return " ".join(re.sub(r"[^\w\s]", " ", text).split())
 
 
 def normalise_question(question: str) -> str:
@@ -81,6 +93,10 @@ def sources_for(route) -> list[Source]:
         ids.add(route.guide_source_id)
     ids.update(route.rules.filter(status="published").values_list("source_id", flat=True))
     ids.update(route.costs.values_list("source_id", flat=True))
+    # The detail pages the guide links out to (family reunification, recognition
+    # of qualifications, a second authority). Empty ones fall out below until the
+    # change-watch has fetched them.
+    ids.update(route.reference_sources.values_list("pk", flat=True))
     return list(
         Source.objects.filter(pk__in=ids, is_active=True).exclude(normalized_text="").order_by("name")
     )

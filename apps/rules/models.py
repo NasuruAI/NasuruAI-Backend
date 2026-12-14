@@ -40,6 +40,17 @@ class Route(BaseModel):
     guide_source = models.ForeignKey(
         "sources.Source", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
     )
+    reference_sources = models.ManyToManyField(
+        "sources.Source",
+        blank=True,
+        related_name="reference_for_routes",
+        help_text=(
+            "Extra official pages the grounded Q&A may quote for this route — the "
+            "detail pages the guide links out to (family reunification, recognition "
+            "of qualifications, a second authority's page). Empty ones are ignored "
+            "until the change-watch fetches them."
+        ),
+    )
     is_active = models.BooleanField(default=True)
     display_order = models.PositiveSmallIntegerField(default=100)
 
