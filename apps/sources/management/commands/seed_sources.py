@@ -111,6 +111,16 @@ SOURCES = [
         "Federal Government of Germany",
         K.OFFICIAL_PAGE,
     ),
+    # The EU Commission's own page: not WAF-protected, so it fetches reliably
+    # (make-it-in-germany needs a browser and is often blocked), and it spells
+    # out the family members' right to work — the answer the guide links to.
+    (
+        "DE",
+        "Family reunification to Germany (EU Immigration Portal)",
+        "https://home-affairs.ec.europa.eu/policies/migration-and-asylum/eu-immigration-portal/family-member-germany_en",
+        "European Commission",
+        K.OFFICIAL_PAGE,
+    ),
     # Canada
     (
         "CA",

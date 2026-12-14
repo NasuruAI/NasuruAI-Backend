@@ -22,6 +22,13 @@ from django.core.management.base import BaseCommand
 from apps.rules.models import Route
 from apps.sources.models import Source
 
+# The EU Commission's page is first: not WAF-protected, so it fetches reliably
+# and actually carries the family members' right-to-work answer (the WAF-blocked
+# make-it-in-germany page often ingests as only a JavaScript shell).
+EU_FAMILY = (
+    "https://home-affairs.ec.europa.eu/policies/migration-and-asylum/"
+    "eu-immigration-portal/family-member-germany_en"
+)
 MIIG_FAMILY = "https://www.make-it-in-germany.com/en/visa-residence/family-reunification"
 BQ_RECOGNITION = "https://www.bq-portal.de/en/"
 AA_BLUE_CARD = "https://www.auswaertiges-amt.de/en/visa-service/blue-card-eu/252628"
@@ -31,9 +38,9 @@ BREG_OPPORTUNITY = "https://www.bundesregierung.de/breg-en/service/law/opportuni
 
 # route code -> the URLs of its reference pages.
 REFERENCES: dict[str, list[str]] = {
-    "de-blue-card": [MIIG_FAMILY, AA_BLUE_CARD, BREG_BLUE_CARD, BQ_RECOGNITION],
-    "de-opportunity-card": [MIIG_FAMILY, AA_OPPORTUNITY, BREG_OPPORTUNITY, BQ_RECOGNITION],
-    "de-ausbildung": [MIIG_FAMILY, BQ_RECOGNITION],
+    "de-blue-card": [EU_FAMILY, MIIG_FAMILY, AA_BLUE_CARD, BREG_BLUE_CARD, BQ_RECOGNITION],
+    "de-opportunity-card": [EU_FAMILY, MIIG_FAMILY, AA_OPPORTUNITY, BREG_OPPORTUNITY, BQ_RECOGNITION],
+    "de-ausbildung": [EU_FAMILY, MIIG_FAMILY, BQ_RECOGNITION],
 }
 
 
