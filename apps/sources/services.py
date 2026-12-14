@@ -330,6 +330,27 @@ def schedule_due_checks() -> int:
     return count
 
 
+def schedule_discovery() -> int:
+    """Enqueue a reference-page discovery run for every active route that has a
+    guide. Single-flight per route, so overlapping scheduler runs never follow
+    the same guide twice at once. Returns how many were enqueued."""
+    Route = apps.get_model("rules", "Route")
+    count = 0
+    with transaction.atomic():
+        route_ids = Route.objects.filter(is_active=True, guide_source__isnull=False).values_list(
+            "pk", flat=True
+        )
+        for route_id in route_ids:
+            enqueued = taskq.enqueue(
+                "sources.discover",
+                {"route_id": str(route_id)},
+                singleflight_key=f"sources.discover:{route_id}",
+                subject=f"route:{route_id}",
+            )
+            count += int(enqueued.created)
+    return count
+
+
 def freshness_report(country: str | None = None) -> list[dict]:
     """Per-country freshness: what the dashboard and the public trust page show."""
     now = timezone.now()

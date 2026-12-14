@@ -14,6 +14,7 @@ import io
 import json
 import re
 from html.parser import HTMLParser
+from urllib.parse import urldefrag, urljoin
 
 # Elements whose text is never the content we watch.
 _SKIP_TAGS = {
@@ -137,6 +138,61 @@ def html_to_text(html: str) -> str:
     parser.close()
     main = "".join(parser.main_parts)
     return _clean_lines(main if main.strip() else "".join(parser.parts))
+
+
+class _LinkExtractor(HTMLParser):
+    """Collect every ``<a href>`` with the text the reader sees on it."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links: list[tuple[str, str]] = []
+        self._href: str | None = None
+        self._text: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            href = dict(attrs).get("href")
+            if href:
+                self._href = href
+                self._text = []
+
+    def handle_data(self, data):
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._href is not None:
+            self.links.append((self._href, " ".join("".join(self._text).split())))
+            self._href = None
+            self._text = []
+
+
+def extract_links(html: str, base_url: str) -> list[tuple[str, str]]:
+    """``(absolute URL, anchor text)`` for each distinct link in an HTML page.
+
+    Relative hrefs are resolved against ``base_url`` and fragments dropped, so a
+    page linking ``#section`` or ``?x=1#top`` of itself is not mistaken for an
+    outward link. Non-navigational schemes (mailto/tel/javascript) are skipped.
+    Returns ``[]`` for non-HTML (no anchors to find) or on a parse error.
+    """
+    parser = _LinkExtractor()
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:
+        return []
+    seen: set[str] = set()
+    out: list[tuple[str, str]] = []
+    for href, text in parser.links:
+        href = href.strip()
+        if not href or href.startswith(("#", "mailto:", "tel:", "javascript:", "data:")):
+            continue
+        absolute, _frag = urldefrag(urljoin(base_url, href))
+        if not absolute.startswith(("http://", "https://")) or absolute in seen:
+            continue
+        seen.add(absolute)
+        out.append((absolute, text))
+    return out
 
 
 def json_to_text(raw: str) -> str:

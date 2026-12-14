@@ -72,6 +72,10 @@ class Fetched:
     hash: str = ""
     etag: str = ""
     last_modified: str = ""
+    # (absolute URL, anchor text) for every link on the page, when it is HTML.
+    # Used by discovery to follow a route guide out to its official detail pages;
+    # ordinary fetches ignore it.
+    links: list[tuple[str, str]] = field(default_factory=list)
 
 
 def http_get(url: str, headers: dict, timeout: float) -> HttpResponse:
@@ -155,11 +159,17 @@ def _fetch_via_wayback(url: str) -> Fetched | None:
         return None
     if response.status != 200 or not response.text:
         return None
-    text = normalize.normalize(response.text, response.headers.get("content-type", "text/html"))
+    raw = response.text
+    text = normalize.normalize(raw, response.headers.get("content-type", "text/html"))
     if normalize.is_suspect_content(text):
         return None
     logger.info("Served %s from the Internet Archive snapshot %s", url, snapshot.get("timestamp"))
-    return Fetched(not_modified=False, text=text, hash=normalize.content_hash(text))
+    return Fetched(
+        not_modified=False,
+        text=text,
+        hash=normalize.content_hash(text),
+        links=normalize.extract_links(raw, url),
+    )
 
 
 def fetch(url: str, *, etag: str = "", last_modified: str = "") -> Fetched:
@@ -225,13 +235,15 @@ def _fetch_primary(url: str, *, etag: str = "", last_modified: str = "") -> Fetc
             if status >= 400:
                 raise FetchFailed(f"HTTP {status} from {url}", status=status)
 
-            text = normalize.normalize(text, headers.get("content-type", ""))
+            raw = text
+            text = normalize.normalize(raw, headers.get("content-type", ""))
             return Fetched(
                 not_modified=False,
                 text=text,
                 hash=normalize.content_hash(text),
                 etag=headers.get("etag", ""),
                 last_modified=headers.get("last-modified", ""),
+                links=normalize.extract_links(raw, final_url or url),
             )
         except (FetchFailed, FetchBlocked):
             # An HTTP status we deliberately raised (e.g. a 403 challenge page):
@@ -283,11 +295,13 @@ def _fetch_primary(url: str, *, etag: str = "", last_modified: str = "") -> Fetc
 
     if breaker is not None:
         breaker.record_success()
-    text = normalize.normalize(response.text, response.headers.get("content-type", ""))
+    raw = response.text
+    text = normalize.normalize(raw, response.headers.get("content-type", ""))
     return Fetched(
         not_modified=False,
         text=text,
         hash=normalize.content_hash(text),
         etag=response.headers.get("etag", ""),
         last_modified=response.headers.get("last-modified", ""),
+        links=normalize.extract_links(raw, url),
     )

@@ -460,6 +460,9 @@ CELERY_BEAT_SCHEDULE = {
     "taskq-prune": {"task": "taskq.prune", "schedule": 6 * 60 * 60.0},
     # The change-watch: enqueue a check for each source that is due.
     "sources-schedule-checks": {"task": "sources.schedule_checks", "schedule": 15 * 60.0},
+    # Coverage: once a day, follow each route guide's links out to new official
+    # detail pages and add the on-topic ones to the route's Q&A corpus.
+    "sources-schedule-discovery": {"task": "sources.schedule_discovery", "schedule": 24 * 60 * 60.0},
     "billing-expire-ended": {"task": "billing.expire_ended", "schedule": 60 * 60.0},
     "ingestion-schedule-polls": {"task": "ingestion.schedule_polls", "schedule": 15 * 60.0},
     # Nasuru AI notifications (job-queue.md §8): hand due rows to the queue;
