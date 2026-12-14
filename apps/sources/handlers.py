@@ -2,7 +2,7 @@
 
 from apps.taskq.registry import task
 
-from . import fetch, services
+from . import discovery, fetch, services
 from .models import Source
 
 
@@ -50,3 +50,37 @@ def check_source(ctx):
             ),
         )
     return {"outcome": outcome}
+
+
+@task("sources.discover", queue="ingest", max_attempts=3, lease_seconds=120, priority=4)
+def discover_references(ctx):
+    """Follow one route guide's links out to its official detail pages and add
+    the on-topic ones to the route's Q&A corpus (fully automatic).
+
+    The guide is fetched fresh — no conditional GET — because we need its links,
+    not just whether it changed. A guide behind a WAF that we cannot read today
+    is reported as an outcome, not a dead task: discovery is best-effort and the
+    daily run tries again tomorrow.
+    """
+    from apps.rules.models import Route
+
+    route = (
+        Route.objects.filter(pk=ctx.payload["route_id"], is_active=True)
+        .select_related("guide_source")
+        .first()
+    )
+    guide = route.guide_source if route is not None else None
+    if route is None or guide is None:
+        return {"outcome": "no_guide"}
+
+    try:
+        fetched = fetch.fetch(guide.url)
+    except fetch.FetchBlocked as exc:
+        return {"outcome": "blocked", "detail": str(exc)[:200]}
+    except fetch.FetchFailed as exc:
+        if not ctx.is_last_attempt:
+            raise
+        return {"outcome": "fetch_failed", "detail": str(exc)[:200]}
+
+    result = ctx.step("absorb", lambda: discovery.absorb(route, guide, fetched.links))
+    return {"outcome": "ok", **result}
