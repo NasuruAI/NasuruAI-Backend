@@ -190,6 +190,15 @@ class SchoolRequirementSet(BaseModel):
             "admin clones a template instead of rebuilding from scratch (§4.1)."
         ),
     )
+    is_default = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text=(
+            "The fallback set used when a school has no requirement set of its own — so "
+            "every application (including catalogue schools) still gets a sensible starter "
+            "checklist immediately. At most one set is the default; it must be a template."
+        ),
+    )
     cloned_from = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="clones"
     )
@@ -208,6 +217,14 @@ class SchoolRequirementSet(BaseModel):
     class Meta:
         ordering = ("school__name", "-version")
         indexes = [models.Index(fields=["school", "status"]), models.Index(fields=["is_template", "status"])]
+        constraints = [
+            # Only one requirement set is the global fallback at a time.
+            models.UniqueConstraint(
+                fields=["is_default"],
+                condition=models.Q(is_default=True),
+                name="uniq_default_requirement_set",
+            )
+        ]
 
     def __str__(self) -> str:
         owner = self.programme or self.school or "Template"
@@ -220,6 +237,8 @@ class SchoolRequirementSet(BaseModel):
             raise ValidationError(
                 "Attach the requirement set to a school or programme, or mark it a template."
             )
+        if self.is_default and not self.is_template:
+            raise ValidationError("The default requirement set must be a template (not school-tied).")
 
     @property
     def is_editable(self) -> bool:
@@ -238,15 +257,21 @@ class SchoolRequirementSet(BaseModel):
         if not self.items.exists():
             raise ValidationError("A requirement set needs at least one item before publishing.")
 
-        previous = (
-            SchoolRequirementSet.objects.select_for_update()
-            .filter(school=self.school, programme=self.programme, status=self.Status.PUBLISHED)
-            .exclude(pk=self.pk)
-            .first()
-        )
-        if previous:
-            previous.status = self.Status.ARCHIVED
-            previous.save(update_fields=["status", "updated_at"])
+        # Only one set may be published per (school, programme). Templates
+        # (school and programme both null) are independent of one another — the
+        # default is kept unique by its own constraint — so this archive step is
+        # scoped to school/programme-tied sets. It also avoids SELECT ... FOR
+        # UPDATE across the nullable FKs' outer joins, which Postgres rejects.
+        if self.school_id or self.programme_id:
+            previous = (
+                SchoolRequirementSet.objects.select_for_update()
+                .filter(school=self.school, programme=self.programme, status=self.Status.PUBLISHED)
+                .exclude(pk=self.pk)
+                .first()
+            )
+            if previous:
+                previous.status = self.Status.ARCHIVED
+                previous.save(update_fields=["status", "updated_at"])
 
         self.status = self.Status.PUBLISHED
         self.published_at = timezone.now()

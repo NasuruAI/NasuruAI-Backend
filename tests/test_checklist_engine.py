@@ -38,6 +38,42 @@ class TestGeneration:
 
 
 @pytest.mark.django_db
+class TestDefaultFallback:
+    """A catalogue school has no requirement set of its own, so a new application
+    there must still get a checklist from the seeded default."""
+
+    def test_school_without_a_set_gets_the_default_checklist(self, student, school):
+        from django.core.management import call_command
+
+        from apps.applications.models import Application
+
+        call_command("seed_default_requirements")
+        blank = Application.objects.create(student=student, school=school, intake="2028")
+
+        checklist = generate_checklist(blank)
+        assert checklist.source_requirement_set.is_default is True
+        assert checklist.items.filter(label__icontains="passport").exists()
+
+    def test_a_schools_own_set_is_preferred_over_the_default(self, application, requirement_set):
+        from django.core.management import call_command
+
+        call_command("seed_default_requirements")
+
+        checklist = generate_checklist(application)
+        assert checklist.source_requirement_set == requirement_set
+        assert checklist.source_requirement_set.is_default is False
+
+    def test_only_one_default_set_is_allowed(self, db):
+        from django.db import IntegrityError, transaction
+
+        from apps.schools.models import SchoolRequirementSet
+
+        SchoolRequirementSet.objects.create(name="First", is_template=True, is_default=True)
+        with pytest.raises(IntegrityError), transaction.atomic():
+            SchoolRequirementSet.objects.create(name="Second", is_template=True, is_default=True)
+
+
+@pytest.mark.django_db
 class TestSnapshotIsolation:
     def test_editing_the_school_set_does_not_touch_a_live_checklist(
         self, application, requirement_set, category

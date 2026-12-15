@@ -43,8 +43,24 @@ class ResyncReport:
         }
 
 
+def default_requirement_set() -> SchoolRequirementSet | None:
+    """The published fallback set, used when a school has none of its own.
+
+    Catalogue (e.g. ApplyBoard) schools have no hand-authored requirement set, so
+    without this a new application would never get a checklist. Seeded by
+    ``seed_default_requirements``.
+    """
+    return (
+        SchoolRequirementSet.objects.filter(is_default=True, status=SchoolRequirementSet.Status.PUBLISHED)
+        .order_by("-version")
+        .first()
+    )
+
+
 def resolve_requirement_set(application: Application) -> SchoolRequirementSet | None:
-    """Programme-specific requirements win over the school-wide set."""
+    """Programme-specific requirements win over the school-wide set; if the school
+    has neither, fall back to the global default so every application still gets a
+    starter checklist."""
     published = SchoolRequirementSet.Status.PUBLISHED
     if application.programme_id:
         programme_set = (
@@ -54,13 +70,14 @@ def resolve_requirement_set(application: Application) -> SchoolRequirementSet | 
         )
         if programme_set:
             return programme_set
-    return (
+    school_set = (
         SchoolRequirementSet.objects.filter(
             school=application.school, programme__isnull=True, status=published
         )
         .order_by("-version")
         .first()
     )
+    return school_set or default_requirement_set()
 
 
 def _due_date_for(item: RequirementItem, application: Application):
