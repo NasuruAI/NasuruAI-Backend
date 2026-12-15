@@ -5,7 +5,7 @@ import pytest
 from django.core.exceptions import ValidationError
 
 from apps.applications.models import ChecklistItemInstance
-from apps.applications.services import generate_checklist, resync_checklist
+from apps.applications.services import ensure_checklist, generate_checklist, resync_checklist
 from apps.schools.models import RequirementItem
 
 
@@ -71,6 +71,49 @@ class TestDefaultFallback:
         SchoolRequirementSet.objects.create(name="First", is_template=True, is_default=True)
         with pytest.raises(IntegrityError), transaction.atomic():
             SchoolRequirementSet.objects.create(name="Second", is_template=True, is_default=True)
+
+
+@pytest.mark.django_db
+class TestLazyGeneration:
+    """A checklist generates on demand so an application created before any
+    requirement set existed repairs itself the moment it is opened."""
+
+    def test_ensure_checklist_generates_a_missing_checklist(self, student, school):
+        from django.core.management import call_command
+
+        from apps.applications.models import Application
+
+        call_command("seed_default_requirements")
+        stuck = Application.objects.create(student=student, school=school, intake="2028")
+        assert not hasattr(stuck, "checklist")
+
+        checklist = ensure_checklist(stuck)
+        assert checklist is not None
+        assert checklist.items.exists()
+
+    def test_ensure_checklist_returns_the_existing_one_without_regenerating(self, application):
+        first = generate_checklist(application)
+        again = ensure_checklist(application)
+        assert again == first
+
+    def test_ensure_checklist_is_none_when_no_set_resolves(self, student, school):
+        from apps.applications.models import Application
+
+        blank = Application.objects.create(student=student, school=school, intake="2028")
+        assert ensure_checklist(blank) is None
+
+    def test_backfill_command_generates_for_stuck_applications(self, student, school):
+        from django.core.management import call_command
+
+        from apps.applications.models import Application
+
+        call_command("seed_default_requirements")
+        stuck = Application.objects.create(student=student, school=school, intake="2028")
+        call_command("backfill_checklists")
+
+        stuck.refresh_from_db()
+        assert hasattr(stuck, "checklist")
+        assert stuck.checklist.items.exists()
 
 
 @pytest.mark.django_db
