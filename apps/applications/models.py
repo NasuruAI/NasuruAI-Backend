@@ -495,6 +495,57 @@ class DocumentUpload(BaseModel):
         return digest.hexdigest()
 
 
+class DocumentStandard(BaseModel):
+    """A per-document-type yardstick an upload is checked against before review.
+
+    A student can upload anything, so before a file reaches the human review
+    queue we check — in code, deterministically — that it is at least the *kind*
+    of document the checklist item asked for. The yardstick is a small keyword
+    signature: a genuine passport's text contains "passport", "nationality",
+    "date of birth"; a bank statement does not.
+
+    The signature is derived **once per document type** (by the model, from the
+    requirement's own wording — see ``apps.applications.validation``) and cached
+    here, so the model is never called per upload. ``key`` is the type identity:
+    a requirement's ``shareable_key`` when it has one, else a slug of its label,
+    so every school's "International passport" line shares one standard.
+    """
+
+    class Source(models.TextChoices):
+        LLM = "llm", "Derived by the model"
+        FALLBACK = "fallback", "Keyword fallback"
+        SEED = "seed", "Seeded by hand"
+
+    key = models.SlugField(
+        max_length=120,
+        unique=True,
+        help_text="Document-type identity: the requirement's shareable_key, or a slug of its label.",
+    )
+    label = models.CharField(max_length=200, blank=True)
+    strong_keywords = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Any one of these alone proves the document type (e.g. 'passport no').",
+    )
+    supporting_keywords = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Common words; at least min_supporting of them must appear.",
+    )
+    min_supporting = models.PositiveSmallIntegerField(default=2)
+    reject_hint = models.TextField(
+        blank=True,
+        help_text="Shown to the student when the upload does not match — what to upload instead.",
+    )
+    source = models.CharField(max_length=10, choices=Source.choices, default=Source.LLM)
+
+    class Meta:
+        ordering = ("key",)
+
+    def __str__(self) -> str:
+        return f"Standard for {self.key}"
+
+
 # Module-level aliases for drf-spectacular's ENUM_NAME_OVERRIDES — see the note
 # in apps/payments/models.py.
 APPLICATION_STATUS_CHOICES = Application.Status.choices

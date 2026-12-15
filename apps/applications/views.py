@@ -34,6 +34,7 @@ from .serializers import (
     UploadDocumentSerializer,
 )
 from .services import ensure_checklist, generate_checklist, preview_resync, resync_checklist
+from .validation import check_document
 
 
 class ApplicationViewSet(ModelViewSet):
@@ -215,12 +216,22 @@ class ChecklistItemViewSet(ReadOnlyModelViewSet):
         serializer.is_valid(raise_exception=True)
         student = item.checklist.application.student
 
+        # Set when a fresh file is uploaded, so we can validate its bytes before
+        # the item goes to review. A reused vault document was already checked.
+        fresh_content: bytes | None = None
+        fresh_content_type = ""
+
         if document_id := serializer.validated_data.get("document_id"):
             document = StudentDocument.objects.filter(pk=document_id, student=student).first()
             if document is None:
                 return Response({"document_id": ["Document not found."]}, status=status.HTTP_404_NOT_FOUND)
         else:
             upload_file = serializer.validated_data["file"]
+            # Read the bytes once, up front: the FileField save and the checksum
+            # both consume the stream, and we need a copy to validate against.
+            fresh_content = upload_file.read()
+            fresh_content_type = getattr(upload_file, "content_type", "") or ""
+            upload_file.seek(0)
             document = _document_for_item(item, student, serializer.validated_data.get("title", ""))
             next_version = (document.uploads.count() or 0) + 1
 
@@ -244,8 +255,23 @@ class ChecklistItemViewSet(ReadOnlyModelViewSet):
         item.document = document
         if data := serializer.validated_data.get("data"):
             item.data = {**item.data, **data}
-        item.status = ChecklistItemInstance.Status.PENDING_REVIEW
-        item.rejection_reason = ""
+
+        # Auto-validate a fresh document against its type's standard. A clear
+        # mismatch (wrong kind of file) is bounced back to the student with a
+        # reason instead of queuing a human review. Unreadable files and forms
+        # fall through to review untouched.
+        reject_reason = ""
+        if fresh_content is not None and item.evidence_type == "document":
+            ok, reason = check_document(item, fresh_content, fresh_content_type)
+            if not ok:
+                reject_reason = reason
+
+        if reject_reason:
+            item.status = ChecklistItemInstance.Status.REJECTED
+            item.rejection_reason = reject_reason
+        else:
+            item.status = ChecklistItemInstance.Status.PENDING_REVIEW
+            item.rejection_reason = ""
         item.save(update_fields=["document", "data", "status", "rejection_reason", "updated_at"])
         item.checklist.recalculate()
 
@@ -253,7 +279,7 @@ class ChecklistItemViewSet(ReadOnlyModelViewSet):
             "update",
             target=item,
             actor=request.user,
-            metadata={"document_id": str(document.pk)},
+            metadata={"document_id": str(document.pk), "auto_rejected": bool(reject_reason)},
             target_label=f"Upload for {item.label}",
         )
         return Response(ChecklistItemSerializer(item).data, status=status.HTTP_201_CREATED)
