@@ -12,7 +12,7 @@ import logging
 from dataclasses import dataclass, field
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.core import audit
@@ -161,6 +161,28 @@ def generate_checklist(
         target_label=f"Checklist for {application}",
     )
     return checklist
+
+
+def ensure_checklist(application: Application, *, user=None) -> ChecklistInstance | None:
+    """Return the application's checklist, generating it on demand if it has none.
+
+    Generation normally happens on create, but an application made before a
+    requirement set existed (e.g. a catalogue school before the default was
+    seeded) would otherwise stay stuck with no checklist forever. Calling this on
+    read repairs it the moment someone opens the application. Returns ``None`` only
+    when no requirement set resolves at all (so the caller can still show the
+    "being prepared" state), and is safe under concurrent reads.
+    """
+    existing = ChecklistInstance.objects.filter(application=application).first()
+    if existing is not None:
+        return existing
+    if resolve_requirement_set(application) is None:
+        return None
+    try:
+        return generate_checklist(application, user=user)
+    except (ValidationError, IntegrityError):
+        # Another request generated it first — return whatever now exists.
+        return ChecklistInstance.objects.filter(application=application).first()
 
 
 def attach_shareable_documents(checklist: ChecklistInstance) -> int:

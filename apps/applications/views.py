@@ -33,7 +33,7 @@ from .serializers import (
     StudentDocumentSerializer,
     UploadDocumentSerializer,
 )
-from .services import generate_checklist, preview_resync, resync_checklist
+from .services import ensure_checklist, generate_checklist, preview_resync, resync_checklist
 
 
 class ApplicationViewSet(ModelViewSet):
@@ -93,7 +93,10 @@ class ApplicationViewSet(ModelViewSet):
     @action(detail=True, methods=["get"])
     def checklist(self, request, pk=None):
         application = self.get_object()
-        checklist = getattr(application, "checklist", None)
+        # Generate on first read for applications that have none yet (e.g. a
+        # catalogue school created before its requirement set existed), so a
+        # stuck application repairs itself the moment it is opened.
+        checklist = ensure_checklist(application, user=request.user)
         if checklist is None:
             return Response(
                 {"detail": "No checklist has been generated for this application yet."},
