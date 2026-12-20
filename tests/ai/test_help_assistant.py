@@ -230,9 +230,8 @@ def test_one_question_at_a_time_and_only_your_own_conversation(ai_client, fake_l
     assert busy.status_code == 400
 
     stranger = APIClient()
-    stranger.force_authenticate(
-        get_user_model().objects.create_user(email="x@example.com", password="pw-123456789")
-    )
+    # force_authenticate needs no password; an unusable one keeps scanners quiet.
+    stranger.force_authenticate(get_user_model().objects.create_user(email="x@example.com"))
     assert stranger.get(f"{BASE}/help/conversations/{started.data['id']}/").status_code == 404
     assert send(stranger, "hello there", conversation=started.data["id"]).status_code == 400
 
