@@ -15,7 +15,15 @@ from apps.rules.models import Route
 from apps.sources.views import ResearchPermission
 
 from . import services
-from .models import ArrivalItem, ChecklistItem, CredentialGuide, CredentialRequest, GuideAnswer, PortalFee
+from .models import (
+    ArrivalItem,
+    ChecklistItem,
+    CredentialGuide,
+    CredentialRequest,
+    GuideAnswer,
+    HelpConversation,
+    PortalFee,
+)
 from .serializers import (
     GuideAnswerSerializer,
     GuideArrivalDoneSerializer,
@@ -26,6 +34,8 @@ from .serializers import (
     GuideCredentialUpdateSerializer,
     GuidePortalFeeSerializer,
     GuideQuestionSerializer,
+    HelpConversationSerializer,
+    HelpMessageInputSerializer,
 )
 
 
@@ -208,3 +218,42 @@ class StaffArrivalItemViewSet(_Research, viewsets.ModelViewSet):
     serializer_class = GuideArrivalItemSerializer
     queryset = ArrivalItem.objects.select_related("source")
     filterset_fields = ("country", "category")
+
+
+def _help_conversation(request, conversation_id):
+    return get_object_or_404(
+        HelpConversation.objects.prefetch_related("messages"), pk=conversation_id, user=request.user
+    )
+
+
+class HelpMessageView(APIView):
+    """Send a message to the help assistant. Answers come only from the official
+    pages and Nasuru's help pages; asking for a person returns the WhatsApp offer."""
+
+    throttle_scope = "help_ask"
+
+    @extend_schema(
+        request=HelpMessageInputSerializer,
+        responses={202: HelpConversationSerializer, 200: HelpConversationSerializer},
+    )
+    @idempotent()
+    def post(self, request):
+        body = HelpMessageInputSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            conversation = services.send_help_message(
+                request.user,
+                body.validated_data["message"],
+                conversation_id=body.validated_data.get("conversation"),
+                route=body.validated_data.get("route") or "",
+            )
+        except services.GuidanceError as exc:
+            return _error(exc)
+        data = HelpConversationSerializer(_help_conversation(request, conversation.pk)).data
+        return Response(data, status=status.HTTP_202_ACCEPTED if data["answering"] else status.HTTP_200_OK)
+
+
+class HelpConversationView(APIView):
+    @extend_schema(responses=HelpConversationSerializer)
+    def get(self, request, conversation_id):
+        return Response(HelpConversationSerializer(_help_conversation(request, conversation_id)).data)

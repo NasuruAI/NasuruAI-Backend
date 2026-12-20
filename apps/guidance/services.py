@@ -320,3 +320,94 @@ def set_arrival_done(candidate, item_id, done: bool) -> None:
         )
     else:
         ArrivalProgress.objects.filter(candidate=candidate, item_id=item_id).delete()
+
+
+# ---------------------------------------------------------------------------
+# Help assistant
+# ---------------------------------------------------------------------------
+
+HELP_MAX_CHARS = 1000
+
+
+def help_conversation(user, conversation_id=None):
+    from .models import HelpConversation
+
+    if conversation_id:
+        found = HelpConversation.objects.filter(pk=conversation_id, user=user).first()
+        if found is None:
+            raise GuidanceError("That conversation isn't yours or no longer exists.")
+        return found
+    return HelpConversation.objects.create(user=user)
+
+
+def send_help_message(user, text: str, *, conversation_id=None, route: str = ""):
+    """Store the question and a placeholder reply. A request for a person is
+    answered at once; anything else is answered by the ``guidance.help_reply`` task."""
+    from . import help
+    from .models import HelpMessage
+
+    text = " ".join(text.split())
+    if len(text) < 2:
+        raise GuidanceError("Type a question.")
+    if len(text) > HELP_MAX_CHARS:
+        raise GuidanceError(f"Keep it under {HELP_MAX_CHARS} characters.")
+    conversation = help_conversation(user, conversation_id)
+    if conversation.messages.filter(kind=HelpMessage.Kind.ANSWERING).exists():
+        raise GuidanceError("Wait for the answer to your last question first.")
+    with transaction.atomic():
+        HelpMessage.objects.create(
+            conversation=conversation,
+            role=HelpMessage.Role.USER,
+            kind=HelpMessage.Kind.QUESTION,
+            text=text,
+            route=route,
+        )
+        if help.wants_a_person(text):
+            HelpMessage.objects.create(
+                conversation=conversation,
+                role=HelpMessage.Role.ASSISTANT,
+                kind=HelpMessage.Kind.HUMAN,
+                text=help.human_text(),
+                route=route,
+            )
+            return conversation
+        placeholder = HelpMessage.objects.create(
+            conversation=conversation,
+            role=HelpMessage.Role.ASSISTANT,
+            kind=HelpMessage.Kind.ANSWERING,
+            route=route,
+        )
+        placeholder.task_id = enqueue(
+            "guidance.help_reply", {"message_id": str(placeholder.pk)}, owner=user
+        ).id
+        placeholder.save(update_fields=["task_id"])
+    return conversation
+
+
+def help_history(placeholder) -> tuple[str, list[tuple[str, str]]]:
+    """The question being answered, and the turns before it."""
+    from .models import HelpMessage
+
+    earlier = list(
+        HelpMessage.objects.filter(
+            conversation_id=placeholder.conversation_id, created_at__lt=placeholder.created_at
+        )
+        .exclude(kind__in=[HelpMessage.Kind.ANSWERING, HelpMessage.Kind.FAILED])
+        .order_by("created_at")
+    )
+    question = earlier[-1].text if earlier and earlier[-1].role == HelpMessage.Role.USER else ""
+    turns = [(m.role, m.text) for m in earlier[:-1] if m.text]
+    return question, turns
+
+
+def store_help_reply(message_id, result: dict) -> str:
+    from .models import HelpMessage
+
+    HelpMessage.objects.filter(pk=message_id).update(
+        kind=result["kind"],
+        text=result["text"],
+        citations=result["citations"],
+        partial=result.get("partial", False),
+        updated_at=timezone.now(),
+    )
+    return result["kind"]

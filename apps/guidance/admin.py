@@ -1,6 +1,16 @@
 from django.contrib import admin
 
-from .models import ArrivalItem, ChecklistItem, CredentialGuide, CredentialRequest, GuideAnswer, PortalFee
+from .models import (
+    ArrivalItem,
+    ChecklistItem,
+    CredentialGuide,
+    CredentialRequest,
+    GuideAnswer,
+    HelpConversation,
+    HelpMessage,
+    HelpTopic,
+    PortalFee,
+)
 
 
 @admin.register(GuideAnswer)
@@ -38,3 +48,32 @@ class CredentialRequestAdmin(admin.ModelAdmin):
 class ArrivalItemAdmin(admin.ModelAdmin):
     list_display = ("title", "country", "city", "category", "due_within_days", "is_scam_warning")
     list_filter = ("country", "category")
+
+
+@admin.register(HelpTopic)
+class HelpTopicAdmin(admin.ModelAdmin):
+    """Nasuru's own help pages. The assistant quotes them word for word."""
+
+    list_display = ("title", "slug", "link", "is_active", "display_order")
+    list_editable = ("is_active", "display_order")
+    prepopulated_fields = {"slug": ("title",)}
+
+
+class HelpMessageInline(admin.TabularInline):
+    model = HelpMessage
+    extra = 0
+    can_delete = False
+    fields = ("role", "kind", "text", "route", "partial", "created_at")
+    readonly_fields = fields
+
+
+@admin.register(HelpConversation)
+class HelpConversationAdmin(admin.ModelAdmin):
+    """What people ask and what they were told: read-only, for improving help topics."""
+
+    list_display = ("id", "user", "created_at")
+    readonly_fields = ("user",)
+    inlines = (HelpMessageInline,)
+
+    def has_add_permission(self, request):
+        return False

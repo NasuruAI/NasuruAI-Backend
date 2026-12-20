@@ -10,3 +10,7 @@ a23b76219ab5f4e6eb340cb350df246302c2543f:.env.example:generic-api-key:92
 # (b"ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"), not a real secret.
 f0c176469d3fd12024f29c2ecb92951a1a568c9c:tests/test_deploy_guard.py:generic-api-key:80
 f0c176469d3fd12024f29c2ecb92951a1a568c9c:tests/test_deploy_guard.py:generic-api-key:81
+
+# False positive: a dummy password for a throwaway test user in the help assistant
+# tests (removed in the next commit; force_authenticate needs none).
+8b283db5bd56133e3459b6afcf5b646b6b41e8e2:tests/ai/test_help_assistant.py:generic-api-key:234

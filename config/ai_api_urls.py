@@ -233,6 +233,12 @@ urlpatterns = [
     # Guidance (M5-2, M5-8, M5-10–M5-12).
     path("guide/ask/", guidance_views.AskView.as_view(), name="guide-ask"),
     path("guide/answers/<uuid:answer_id>/", guidance_views.AnswerView.as_view(), name="guide-answer"),
+    path("help/messages/", guidance_views.HelpMessageView.as_view(), name="help-messages"),
+    path(
+        "help/conversations/<uuid:conversation_id>/",
+        guidance_views.HelpConversationView.as_view(),
+        name="help-conversation",
+    ),
     path("guide/fees/", guidance_views.FeesView.as_view(), name="guide-fees"),
     path("guide/credentials/", guidance_views.CredentialGuideSearchView.as_view(), name="guide-credentials"),
     path(
