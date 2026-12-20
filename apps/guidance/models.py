@@ -10,10 +10,14 @@
 * :class:`CredentialGuide` / :class:`CredentialRequest` — getting transcripts
   from a Nigerian university (M5-12).
 * :class:`ArrivalItem` / :class:`ArrivalProgress` — the first weeks in a city (M5-10).
+* :class:`HelpTopic`, :class:`HelpConversation`, :class:`HelpMessage` — the help
+  assistant: travel questions answered from the official pages and Nasuru's own
+  help topics, and a person on WhatsApp when asked for.
 
 Every row a candidate reads is ``SourcedModel`` and maintained by researchers.
 """
 
+from django.conf import settings
 from django.db import models
 
 from apps.core.models import BaseModel
@@ -184,3 +188,66 @@ class ArrivalProgress(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.candidate_id} done {self.item_id}"
+
+
+class HelpTopic(BaseModel):
+    """One of Nasuru's own help pages (how a feature works, accounts, privacy).
+
+    The help assistant may answer from these as well as from the official
+    pages, quoting them word for word, so keep each one factual."""
+
+    slug = models.SlugField(max_length=64, unique=True)
+    title = models.CharField(max_length=200)
+    body = models.TextField(help_text="Plain sentences. The assistant quotes them word for word.")
+    link = models.CharField(max_length=200, blank=True, help_text="An app page about it, e.g. /ai/documents.")
+    is_active = models.BooleanField(default=True)
+    display_order = models.PositiveSmallIntegerField(default=100)
+
+    class Meta:
+        ordering = ("display_order", "title")
+
+    def __str__(self) -> str:
+        return self.title
+
+
+class HelpConversation(BaseModel):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="help_conversations"
+    )
+
+    class Meta:
+        ordering = ("-created_at",)
+
+    def __str__(self) -> str:
+        return f"Help conversation {self.pk}"
+
+
+class HelpMessage(BaseModel):
+    class Role(models.TextChoices):
+        USER = "user", "User"
+        ASSISTANT = "assistant", "Assistant"
+
+    class Kind(models.TextChoices):
+        QUESTION = "question", "Question"
+        ANSWERING = "answering", "Being answered"
+        ANSWER = "answer", "Answer from verified pages"
+        NOT_FOUND = "not_found", "Not in the verified pages"
+        OFF_TOPIC = "off_topic", "Not about moving abroad or Nasuru"
+        GREETING = "greeting", "Greeting"
+        HUMAN = "human", "Handed to a person"
+        FAILED = "failed", "Failed"
+
+    conversation = models.ForeignKey(HelpConversation, on_delete=models.CASCADE, related_name="messages")
+    role = models.CharField(max_length=10, choices=Role.choices)
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    text = models.TextField(blank=True)
+    route = models.SlugField(max_length=64, blank=True, help_text="The route page the user was on.")
+    citations = models.JSONField(default=list, blank=True, help_text="[{source_id, name, url, quote}]")
+    partial = models.BooleanField(default=False)
+    task_id = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("created_at",)
+
+    def __str__(self) -> str:
+        return f"{self.role}: {self.text[:60]}"

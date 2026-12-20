@@ -19,6 +19,8 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections.abc import Sequence
+from typing import Any, Protocol
 
 from django.conf import settings
 from pydantic import BaseModel, ConfigDict
@@ -31,6 +33,22 @@ GROUNDING_PURPOSE = "guidance.answer_judge"
 PER_SOURCE_CHARS = 15000
 TOTAL_CHARS = 60000
 MIN_QUOTE = 20
+
+
+class Page(Protocol):
+    """What an answer can be read from: a watched official page (a
+    :class:`Source`) or one of Nasuru's own help pages."""
+
+    @property
+    def pk(self) -> Any: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def url(self) -> str: ...
+    @property
+    def normalized_text(self) -> str: ...
+    @property
+    def status(self) -> str: ...
 
 
 class Claim(BaseModel):
@@ -107,7 +125,7 @@ def cache_key(route, question: str, sources: list[Source]) -> str:
     return hashlib.sha256(f"{route.code}|{normalise_question(question)}|{versions}".encode()).hexdigest()
 
 
-def _prompt(question: str, sources: list[Source]) -> str:
+def _prompt(question: str, sources: Sequence[Page]) -> str:
     blocks, budget = [], TOTAL_CHARS
     for source in sources:
         text = source.normalized_text[: min(PER_SOURCE_CHARS, budget)]
@@ -118,7 +136,7 @@ def _prompt(question: str, sources: list[Source]) -> str:
     return "\n".join(blocks) + f"\n<question>{question}</question>"
 
 
-def verify(answer: Answer, sources: list[Source]) -> tuple[list[Claim], list[str]]:
+def verify(answer: Answer, sources: Sequence[Page]) -> tuple[list[Claim], list[str]]:
     """The claims whose quote is really in the page they cite, and why the others failed."""
     texts = {str(s.pk): _normal(s.normalized_text) for s in sources}
     kept: list = []
@@ -136,7 +154,9 @@ def verify(answer: Answer, sources: list[Source]) -> tuple[list[Claim], list[str
     return kept, problems
 
 
-def _judge_claims(question: str, claims: list[Claim], sources: list[Source]) -> list[int]:
+def _judge_claims(
+    question: str, claims: list[Claim], sources: Sequence[Page], purpose: str = GROUNDING_PURPOSE
+) -> list[int]:
     if not getattr(settings, "AI_GROUNDING_JUDGE", True) or not claims:
         return []
 
@@ -153,7 +173,7 @@ def _judge_claims(question: str, claims: list[Claim], sources: list[Source]) -> 
     verdict = llm.structured(
         GroundingVerdict,
         tier="judge",
-        purpose=GROUNDING_PURPOSE,
+        purpose=purpose,
         system=GROUNDING_SYSTEM_PROMPT,
         prompt=f"<question>{question}</question>\n<claims>\n{json.dumps(evidence, ensure_ascii=False)}\n</claims>",
         max_tokens=1000,
@@ -161,9 +181,22 @@ def _judge_claims(question: str, claims: list[Claim], sources: list[Source]) -> 
     return verdict.unsupported
 
 
-def answer(route, question: str, sources: list[Source]) -> dict:
-    """Ask, verify, retry once with the problems, and keep only what verifies."""
-    prompt = _prompt(question, sources)
+def answer(
+    route,
+    question: str,
+    sources: Sequence[Page],
+    *,
+    system: str = SYSTEM_PROMPT,
+    purpose: str = PURPOSE,
+    judge_purpose: str = GROUNDING_PURPOSE,
+    prompt: str | None = None,
+    keep=None,
+) -> dict:
+    """Ask, verify, retry once with the problems, and keep only what verifies.
+
+    ``keep`` is an extra filter on verified claims (a claim it rejects is
+    treated like an unverified one and fed back for the retry)."""
+    prompt = prompt or _prompt(question, sources)
     kept: list = []
     problems: list[str] = []
     unsupported: set[int] = set()
@@ -175,12 +208,16 @@ def answer(route, question: str, sources: list[Source]) -> dict:
             + "\n- ".join(problems)
         )
         parsed = llm.structured(
-            Answer, tier="write", purpose=PURPOSE, system=SYSTEM_PROMPT, prompt=request, max_tokens=2000
+            Answer, tier="write", purpose=purpose, system=system, prompt=request, max_tokens=2000
         )
         if not parsed.answerable or not parsed.claims:
             return {"status": "not_in_sources", "answer": "", "citations": []}
         kept, problems = verify(parsed, sources)
-        unsupported = set(_judge_claims(question, kept, sources))
+        if keep is not None:
+            rejected = [claim for claim in kept if not keep(claim)]
+            kept = [claim for claim in kept if keep(claim)]
+            problems.extend(f"Remove this sentence: “{claim.sentence[:80]}”" for claim in rejected)
+        unsupported = set(_judge_claims(question, kept, sources, judge_purpose))
         invalid_indexes = unsupported - set(range(len(kept)))
         if invalid_indexes:
             problems.append("The grounding review returned an invalid sentence index.")

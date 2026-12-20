@@ -2,7 +2,16 @@
 
 from rest_framework import serializers
 
-from .models import ArrivalItem, ChecklistItem, CredentialGuide, CredentialRequest, GuideAnswer, PortalFee
+from .models import (
+    ArrivalItem,
+    ChecklistItem,
+    CredentialGuide,
+    CredentialRequest,
+    GuideAnswer,
+    HelpConversation,
+    HelpMessage,
+    PortalFee,
+)
 
 _SOURCED = ("source", "verified_at", "recheck_after")
 
@@ -135,3 +144,53 @@ class GuideArrivalItemSerializer(serializers.ModelSerializer):
 
 class GuideArrivalDoneSerializer(serializers.Serializer):
     done = serializers.BooleanField()
+
+
+class HelpMessageInputSerializer(serializers.Serializer):
+    message = serializers.CharField(max_length=1000)
+    conversation = serializers.UUIDField(required=False, allow_null=True)
+    route = serializers.SlugField(required=False, allow_blank=True, default="")
+
+
+class HelpCitationSerializer(serializers.Serializer):
+    source_id = serializers.CharField()
+    name = serializers.CharField()
+    url = serializers.CharField()
+    quote = serializers.CharField()
+    page_changed = serializers.BooleanField(required=False)
+
+
+class HelpMessageSerializer(serializers.ModelSerializer):
+    citations = HelpCitationSerializer(many=True, read_only=True)
+    offer_support = serializers.SerializerMethodField(
+        help_text="Show the WhatsApp button with this message: a person was asked for, or we couldn't answer."
+    )
+
+    class Meta:
+        model = HelpMessage
+        fields: tuple[str, ...] = (
+            "id",
+            "role",
+            "kind",
+            "text",
+            "citations",
+            "partial",
+            "offer_support",
+            "task_id",
+            "created_at",
+        )
+
+    def get_offer_support(self, message) -> bool:
+        return message.kind in ("human", "not_found", "off_topic", "failed")
+
+
+class HelpConversationSerializer(serializers.ModelSerializer):
+    messages = HelpMessageSerializer(many=True, read_only=True)
+    answering = serializers.SerializerMethodField()
+
+    class Meta:
+        model = HelpConversation
+        fields: tuple[str, ...] = ("id", "messages", "answering", "created_at")
+
+    def get_answering(self, conversation) -> bool:
+        return any(message.kind == "answering" for message in conversation.messages.all())

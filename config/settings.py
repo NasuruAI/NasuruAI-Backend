@@ -344,6 +344,7 @@ REST_FRAMEWORK = {
         "extension_pair": "10/hour",
         # Each is a model call per request (B22): generous for a person, a wall for a script.
         "guide_ask": "30/hour",
+        "help_ask": "40/hour",
         "coaching_answer": "60/hour",
     },
 }
@@ -588,6 +589,11 @@ ACCESS_FEE_CURRENCY = env.str("ACCESS_FEE_CURRENCY", default="NGN")
 # "vercel" | "fake" — the Vercel AI Gateway (OpenAI-compatible) is the one
 # production backend; "fake" returns scripted responses and never touches the
 # network (tests, and local work without a key).
+# Help & support: where the help assistant sends people who want a person.
+SUPPORT_WHATSAPP_NUMBER = env("SUPPORT_WHATSAPP_NUMBER", default="+234 812 934 1700")
+SUPPORT_EMAIL = env("SUPPORT_EMAIL", default="support@nasuru.com")
+SUPPORT_HOURS = env("SUPPORT_HOURS", default="Monday to Saturday, 8am to 5pm (West Africa Time)")
+
 AI_LLM_BACKEND = env("AI_LLM_BACKEND", default="vercel")
 # Call sites name a tier; this maps tiers to models. Models are gateway IDs in
 # "provider/model" form. See apps/core/llm.py.
