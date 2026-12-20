@@ -320,6 +320,18 @@ urlpatterns = [
         "extension/packs/<uuid:pack_id>/", answerpack_views.ExtensionPackView.as_view(), name="extension-pack"
     ),
     path("extension/match/", answerpack_views.ExtensionMatchView.as_view(), name="extension-match"),
+    path(
+        "extension/check-page/",
+        answerpack_views.ExtensionCheckPageView.as_view(),
+        name="extension-check-page",
+    ),
+    path("extension/write/", answerpack_views.ExtensionWriteView.as_view(), name="extension-write"),
+    path(
+        "extension/write/<uuid:page_answers_id>/",
+        answerpack_views.ExtensionWriteStatusView.as_view(),
+        name="extension-write-status",
+    ),
+    path("extension/track/", answerpack_views.ExtensionTrackView.as_view(), name="extension-track"),
     # CVs and cover letters in each country's format (M3-8, US-303).
     path(
         "me/generated-documents/",

@@ -262,7 +262,8 @@ class GeneratedDocument(BaseModel):
 # ---------------------------------------------------------------------------
 
 #: What an extension token may do. Nothing else: no documents, no payments.
-EXTENSION_SCOPES = ("answerpacks:read", "forms:extract")
+#: ``tracking:write`` only adds and moves the candidate's own board cards.
+EXTENSION_SCOPES = ("answerpacks:read", "forms:extract", "tracking:write")
 
 
 class ExtensionPairing(BaseModel):
@@ -302,3 +303,47 @@ class ExtensionToken(BaseModel):
         from django.utils import timezone
 
         return self.revoked_at is None and self.expires_at > timezone.now()
+
+
+class PageAnswers(BaseModel):
+    """Written answers for an application page Nasuru doesn't list (any site),
+    asked for from the extension. The job text comes from the page itself and
+    the employer hasn't been through our checks, which the extension says.
+
+    One per candidate, page and profile version: asking again for the same page
+    returns the same answers, and is charged once (one answer pack).
+    """
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Being written"
+        READY = "ready", "Ready"
+        FAILED = "failed", "Failed"
+
+    candidate = models.ForeignKey("candidates.Candidate", on_delete=models.CASCADE, related_name="+")
+    page_key = models.CharField(max_length=300, help_text="Host and path, normalised.")
+    url = models.URLField(max_length=2000)
+    page_title = models.CharField(max_length=300, blank=True)
+    job_text = models.TextField(blank=True, help_text="The posting as shown on the page, capped.")
+    questions = models.JSONField(default=list, help_text="[{'key', 'label', 'max_length'}]")
+    profile_version = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.QUEUED)
+    answers = models.JSONField(
+        default=list, blank=True, help_text="[{'key', 'kind', 'value', 'source', 'guidance', 'flagged'}]"
+    )
+    task_id = models.UUIDField(null=True, blank=True)
+    error = models.CharField(max_length=300, blank=True)
+    error_code = models.CharField(max_length=40, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["candidate", "page_key", "profile_version"],
+                condition=~Q(status="failed"),
+                name="one_live_page_answers_per_profile",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Page answers {self.page_key} ({self.status})"

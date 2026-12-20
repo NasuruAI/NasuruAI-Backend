@@ -17,9 +17,10 @@ from apps.candidates import vault
 from apps.candidates.models import DESTINATIONS
 from apps.core.idempotency import idempotent
 from apps.jobs import services as job_services
+from apps.tracking import services as tracking
 
-from . import documents, extension, services
-from .models import Answer, AnswerPack, GeneratedDocument
+from . import documents, extension, page, services
+from .models import Answer, AnswerPack, GeneratedDocument, PageAnswers
 from .serializers import (
     AnswerEditSerializer,
     AnswerPackSerializer,
@@ -34,8 +35,12 @@ from .serializers import (
     LinkNotUsableSerializer,
     MatchRequestSerializer,
     PackFromUrlSerializer,
+    PageAnswersSerializer,
+    PageCheckRequestSerializer,
+    PageWriteRequestSerializer,
     PairRequestSerializer,
     SectionOrderSerializer,
+    TrackRequestSerializer,
 )
 
 
@@ -492,4 +497,84 @@ class ExtensionMatchView(_ExtensionOnly, APIView):
             extension.match(
                 request.user, url=body.validated_data["url"], fields=body.validated_data["fields"]
             )
+        )
+
+
+class ExtensionCheckPageView(_ExtensionOnly, APIView):
+    """Scam signs in the page's own words, and whether it's a job we've checked."""
+
+    required_scope = "forms:extract"
+
+    @extend_schema(request=PageCheckRequestSerializer, responses={200: dict})
+    def post(self, request):
+        body = PageCheckRequestSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        return Response(page.check_page(body.validated_data["url"], body.validated_data["text"]))
+
+
+class ExtensionWriteView(_ExtensionOnly, APIView):
+    """Written answers for a page on a site we don't list. One answer pack per page."""
+
+    required_scope = "forms:extract"
+
+    @extend_schema(
+        request=PageWriteRequestSerializer, responses={200: PageAnswersSerializer, 202: PageAnswersSerializer}
+    )
+    def post(self, request):
+        body = PageWriteRequestSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        try:
+            row, created = page.request(
+                _candidate(request),
+                url=data["url"],
+                title=data["title"],
+                job_text=data["job_text"],
+                questions=data["questions"],
+                owner=request.user,
+            )
+        except billing.QuotaExceeded as exc:
+            return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_402_PAYMENT_REQUIRED)
+        return Response(
+            {**PageAnswersSerializer(row).data, "notice": page.UNCHECKED_NOTICE},
+            status=status.HTTP_202_ACCEPTED if created else status.HTTP_200_OK,
+        )
+
+
+class ExtensionWriteStatusView(_ExtensionOnly, APIView):
+    required_scope = "forms:extract"
+
+    @extend_schema(responses=PageAnswersSerializer)
+    def get(self, request, page_answers_id):
+        row = get_object_or_404(PageAnswers, pk=page_answers_id, candidate=_candidate(request))
+        return Response({**PageAnswersSerializer(row).data, "notice": page.UNCHECKED_NOTICE})
+
+
+class ExtensionTrackView(_ExtensionOnly, APIView):
+    """Save the job on this page to the board, or mark it applied."""
+
+    required_scope = "tracking:write"
+
+    @extend_schema(request=TrackRequestSerializer, responses={200: dict, 201: dict})
+    def post(self, request):
+        body = TrackRequestSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        app, created = tracking.track_from_page(
+            _candidate(request),
+            url=data["url"],
+            title=data["title"],
+            organisation=data["organisation"],
+            applied=data["applied"],
+            job=page.listed_job(data["url"]),
+        )
+        return Response(
+            {
+                "id": str(app.pk),
+                "title": app.title,
+                "organisation": app.organisation,
+                "state": app.state,
+                "state_label": app.get_state_display(),
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )

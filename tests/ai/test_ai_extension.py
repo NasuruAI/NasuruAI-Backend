@@ -93,7 +93,10 @@ def test_an_expired_code_fails(ai_client):
 
 def test_the_token_is_shown_once_and_stored_hashed(paired, ai_client):
     token = ExtensionToken.objects.get()
-    assert token.scopes == ["answerpacks:read", "forms:extract"] and len(token.token_hash) == 64
+    assert (
+        token.scopes == ["answerpacks:read", "forms:extract", "tracking:write"]
+        and len(token.token_hash) == 64
+    )
     listed = ai_client.get(f"{BASE}/me/extension/tokens/").data
     assert (
         listed[0]["device_label"] == "Chrome on laptop"

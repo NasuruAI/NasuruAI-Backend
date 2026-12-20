@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
 
@@ -174,6 +174,46 @@ def create_card(candidate, *, job=None, programme=None, intake=None) -> tuple[Ap
         Event.objects.create(application=app, to_state=State.SAVED, version=1, actor=Event.Actor.CANDIDATE)
         schedule_deadlines(app)
     return app, True
+
+
+def track_from_page(
+    candidate, *, url: str, title: str, organisation: str, applied: bool = False, job=None
+) -> tuple[Application, bool]:
+    """A board card for the job on this page, from the extension: the listed
+    job's own card when we know it, otherwise one that links to the page.
+    ``applied`` moves it to Applied (once; a card already past that is left)."""
+    if job is not None:
+        app, created = create_card(candidate, job=job)
+    else:
+        url = url[:2000]
+        found = Application.objects.filter(
+            candidate=candidate, job__isnull=True, source_url=url, archived=False
+        ).first()
+        created = False
+        if found is not None:
+            app = found
+        else:
+            try:
+                with transaction.atomic():
+                    app = Application.objects.create(
+                        candidate=candidate,
+                        kind=Application.Kind.JOB,
+                        title=(title or "Job application")[:300],
+                        organisation=organisation[:300],
+                        country="",
+                        source_url=url,
+                    )
+                    Event.objects.create(
+                        application=app, to_state=State.SAVED, version=1, actor=Event.Actor.CANDIDATE
+                    )
+                created = True
+            except IntegrityError:
+                app = Application.objects.get(
+                    candidate=candidate, job__isnull=True, source_url=url, archived=False
+                )
+    if applied and State.APPLIED in TRANSITIONS.get(app.state, set()):
+        app = move(candidate, app.pk, State.APPLIED, app.version, note="Marked applied from the extension")
+    return app, created
 
 
 def move(

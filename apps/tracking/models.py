@@ -74,6 +74,9 @@ class Application(BaseModel):
     visa_outcome = models.CharField(max_length=8, choices=VisaOutcome.choices, blank=True)
     notes = models.TextField(blank=True)
     archived = models.BooleanField(default=False)
+    #: A job on a site we don't list, saved from the extension: the card has
+    #: no ``job`` and links here instead.
+    source_url = models.URLField(max_length=2000, blank=True)
 
     class Meta:
         ordering = ("-updated_at",)
@@ -88,6 +91,11 @@ class Application(BaseModel):
                 nulls_distinct=False,
                 condition=Q(programme__isnull=False, archived=False),
                 name="one_card_per_programme_intake",
+            ),
+            models.UniqueConstraint(
+                fields=["candidate", "source_url"],
+                condition=Q(job__isnull=True, archived=False) & ~Q(source_url=""),
+                name="one_card_per_external_job",
             ),
             models.CheckConstraint(
                 condition=Q(kind="job", job__isnull=False)

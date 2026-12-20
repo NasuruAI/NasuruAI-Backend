@@ -9,7 +9,7 @@ from apps.candidates.models import ProfileFact
 from apps.taskq.models import TaskRun
 
 from . import documents
-from .models import Answer, AnswerPack, ExtensionToken, FormField, GeneratedDocument
+from .models import Answer, AnswerPack, ExtensionToken, FormField, GeneratedDocument, PageAnswers
 
 
 class FormFieldSerializer(serializers.ModelSerializer):
@@ -398,6 +398,46 @@ class MatchRequestSerializer(serializers.Serializer):
     url = serializers.URLField(max_length=2000)
     # An API field named 'fields'; max_length goes to the ListSerializer many=True builds.
     fields = PageFieldSerializer(many=True, max_length=200)  # type: ignore[assignment, call-arg]
+
+
+class PageQuestionSerializer(serializers.Serializer):
+    key = serializers.CharField(max_length=200)
+    label = serializers.CharField(max_length=1000)  # type: ignore[assignment]  # an API field named 'label'
+    max_length = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=10000)
+
+
+class PageWriteRequestSerializer(serializers.Serializer):
+    url = serializers.URLField(max_length=2000)
+    title = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+    job_text = serializers.CharField(max_length=60000, required=False, allow_blank=True, default="")
+    questions = PageQuestionSerializer(many=True, min_length=1, max_length=20)  # type: ignore[call-arg]
+
+
+class PageAnswersSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PageAnswers
+        fields: tuple[str, ...] = (
+            "id",
+            "url",
+            "status",
+            "answers",
+            "error",
+            "error_code",
+            "created_at",
+            "completed_at",
+        )
+
+
+class PageCheckRequestSerializer(serializers.Serializer):
+    url = serializers.URLField(max_length=2000)
+    text = serializers.CharField(max_length=60000, required=False, allow_blank=True, default="")
+
+
+class TrackRequestSerializer(serializers.Serializer):
+    url = serializers.URLField(max_length=2000)
+    title = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+    organisation = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+    applied = serializers.BooleanField(required=False, default=False)
 
 
 class PackFromUrlSerializer(serializers.Serializer):
