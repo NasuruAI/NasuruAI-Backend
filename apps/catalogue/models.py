@@ -93,6 +93,12 @@ class Programme(SourcedModel, BaseModel):
         help_text='Monthly training salary for a paid route, e.g. "€1,340–1,500/month". Blank for study.',
     )
     is_active = models.BooleanField(default=True)
+    external_ref = models.CharField(
+        max_length=80,
+        blank=True,
+        db_index=True,
+        help_text='Where a synced row came from, e.g. "schools:<uuid>". Blank for rows entered here.',
+    )
 
     class Meta:
         ordering = ("institution", "name")
