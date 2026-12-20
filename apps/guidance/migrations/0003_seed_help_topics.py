@@ -3,13 +3,11 @@ so a later edit is never overwritten by a deploy."""
 
 from django.db import migrations
 
-from apps.guidance.help_content import DEFAULT_TOPICS
+from apps.guidance.help_content import seed_topics
 
 
 def seed(apps, schema_editor):
-    HelpTopic = apps.get_model("guidance", "HelpTopic")
-    for order, topic in enumerate(DEFAULT_TOPICS):
-        HelpTopic.objects.get_or_create(slug=topic["slug"], defaults={**topic, "display_order": order * 10})
+    seed_topics(apps.get_model("guidance", "HelpTopic"))
 
 
 class Migration(migrations.Migration):

@@ -22,6 +22,13 @@ PAGE = (
 )
 
 
+@pytest.fixture(autouse=True)
+def help_topics(db):
+    # Migration 0003 seeds these, but a transactional test elsewhere flushes the
+    # tables, so in shuffled order they may be gone: seed them here explicitly.
+    help_content.seed_topics(HelpTopic)
+
+
 @pytest.fixture
 def route(db):
     source = Source.objects.create(
@@ -247,9 +254,12 @@ def test_a_failed_answer_says_so_and_offers_support(ai_client, fake_llm):
 
 
 def test_help_pages_are_seeded_and_live():
-    assert set(HelpTopic.objects.values_list("slug", flat=True)) >= {
+    HelpTopic.objects.filter(slug="job-scams").update(title="Edited by staff")
+    help_content.seed_topics(HelpTopic)  # idempotent, and never overwrites an edit
+    assert HelpTopic.objects.get(slug="job-scams").title == "Edited by staff"
+    assert sorted(HelpTopic.objects.values_list("slug", flat=True)) == sorted(
         t["slug"] for t in help_content.DEFAULT_TOPICS
-    }
+    )
     pages = {page.pk: page for page in help_content.help_pages()}
     assert "+234 812 934 1700" in pages["help:support"].normalized_text
     assert "/ai/documents" in pages["help:app-map"].normalized_text

@@ -15,6 +15,7 @@ they come from the active plans.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from django.conf import settings
 
@@ -110,6 +111,13 @@ class HelpPage:
     url: str
     normalized_text: str
     status: str = "ok"
+
+
+def seed_topics(model: Any) -> None:
+    """Create any missing default topic; never touch one the admin has edited.
+    Takes the model so the data migration can pass its historical one."""
+    for order, topic in enumerate(DEFAULT_TOPICS):
+        model.objects.get_or_create(slug=topic["slug"], defaults={**topic, "display_order": order * 10})
 
 
 def support_page() -> HelpPage:
