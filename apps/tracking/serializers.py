@@ -52,6 +52,7 @@ class CardSerializer(serializers.ModelSerializer):
             "visa_outcome",
             "deadline",
             "notes",
+            "source_url",
             "pending_suggestion",
             "updated_at",
         )

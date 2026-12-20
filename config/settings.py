@@ -410,6 +410,8 @@ SPECTACULAR_SETTINGS = {
         # Offer checks and funds checks share one checking/done/failed lifecycle.
         "CheckStatusEnum": "apps.jobs.models.OfferCheck.Status",
         "AnswerPackStatusEnum": "apps.answerpacks.models.AnswerPack.Status",
+        # Queued / being written / ready / failed: written answers for any page.
+        "PageAnswersStatusEnum": "apps.answerpacks.models.PageAnswers.Status",
         "ScamReportStatusEnum": "apps.jobs.models.ScamReport.Status",
         "HandoffStatusEnum": "apps.catalogue.models.AgencyHandoff.Status",
         "InboxConnectionStatusEnum": "apps.tracking.models.InboxConnection.Status",

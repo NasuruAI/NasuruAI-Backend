@@ -7,8 +7,8 @@ from apps.jobs.models import Job
 from apps.taskq.errors import Waiting
 from apps.taskq.registry import task
 
-from . import extract, fill, services, write
-from .models import Answer, AnswerPack, FormSchema, GeneratedDocument
+from . import extract, fill, page, services, write
+from .models import Answer, AnswerPack, FormField, FormSchema, GeneratedDocument, PageAnswers
 
 FAILURE_MESSAGES: dict[str, str] = {
     FormSchema.Status.UNSUPPORTED: "form_unsupported",
@@ -226,3 +226,71 @@ def tighten_bullet(ctx):
             "store", lambda: services.store_tightened(document.pk, ctx.payload["bullet_id"], result)
         )
     }
+
+
+@task("answerpacks.write_page", queue="llm", max_attempts=4, lease_seconds=180, priority=2)
+def write_page(ctx):
+    """Written answers for a page on a site we don't list (from the extension).
+    Charged once per page, refunded if nothing could be written."""
+    row = (
+        PageAnswers.objects.select_related("candidate__user")
+        .filter(pk=ctx.payload["page_answers_id"])
+        .first()
+    )
+    if row is None or row.status != PageAnswers.Status.QUEUED:
+        return {"outcome": "nothing to do"}
+
+    try:
+        ctx.step(
+            "charge",
+            lambda: billing.consume(
+                row.candidate, services.METER, page.charge_key(row.candidate_id, row.page_key)
+            ),
+        )
+    except billing.QuotaExceeded:
+        reason = "You've used this month's answer packs. Upgrade or wait for next month."
+        return {"outcome": ctx.step("failed", lambda: page.fail(row.pk, "quota_exceeded", reason))}
+
+    facts = services.writer_facts(row.candidate)
+    job = page.PageJob(title=row.page_title or "The role on this page", description_text=row.job_text)
+    subject = f"candidate:{row.candidate_id}"
+    answers: list[dict] = []
+    for question in row.questions:
+        ctx.heartbeat()
+        item = FormField(
+            key=question["key"],
+            label=question["label"],
+            field_type=FormField.Type.TEXTAREA,
+            max_length=question.get("max_length"),
+        )
+        try:
+            result = ctx.step(
+                f"write:{question['key']}", lambda item=item: write.write(item, facts, job, subject=subject)
+            )
+        except (LlmPermanentError, LlmTransientError) as exc:
+            if isinstance(exc, LlmTransientError) and not ctx.is_last_attempt:
+                raise
+            result = {
+                "kind": Answer.Kind.YOU_ANSWER,
+                "value": "",
+                "source": "",
+                "flagged": False,
+                "guidance": "We couldn't write this one. Answer it yourself.",
+            }
+        answers.append(
+            {
+                "key": question["key"],
+                "kind": result["kind"],
+                "value": result.get("value", ""),
+                "source": result.get("source", ""),
+                "guidance": result.get("guidance", ""),
+                "flagged": bool(result.get("flagged")),
+            }
+        )
+
+    if not any(answer["kind"] == Answer.Kind.WRITTEN for answer in answers):
+        reason = answers[0]["guidance"] if answers else "There were no questions to answer."
+        return {
+            "outcome": ctx.step("failed", lambda: page.fail(row.pk, "nothing_written", reason, refund=True))
+        }
+    return {"outcome": ctx.step("finish", lambda: page.finish(row.pk, answers))}
