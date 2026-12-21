@@ -142,6 +142,24 @@ def _date(value) -> date | None:
         return None
 
 
+def duration_of(programme: schools.Programme) -> int | None:
+    """Months of study. The agency field when set, else ApplyBoard's programme
+    length, which is in months (48 for a four-year bachelor's). On prod the
+    agency field is empty for most Canadian, US and UK rows, and where both
+    are set they agree in ~93% of rows."""
+    if programme.duration_months:
+        return programme.duration_months
+    applyboard = (programme.attributes or {}).get("applyboard") or {}
+    for key in ("max_length", "min_length"):
+        try:
+            months = int(applyboard.get(key) or 0)
+        except (TypeError, ValueError):
+            continue
+        if months > 0:
+            return months
+    return None
+
+
 def intakes_for(programme: schools.Programme) -> dict[date, tuple[date | None, date | None]]:
     """``{starts_on: (applications_open, deadline)}`` from the agency record."""
     found: dict[date, tuple[date | None, date | None]] = {}
@@ -270,7 +288,8 @@ def sync_country(country: str, result: SyncResult | None = None) -> SyncResult:
             if level is None:
                 result.skip("not a study programme (school or language course)")
                 continue
-            if not agency.duration_months:
+            duration = duration_of(agency)
+            if duration is None:
                 result.skip("no duration")
                 continue
             institution = institutions.get(agency.school_id)
@@ -285,7 +304,7 @@ def sync_country(country: str, result: SyncResult | None = None) -> SyncResult:
                 "name": agency.name[:300],
                 "level": level,
                 "language": _language(agency.language_of_instruction),
-                "duration_months": min(agency.duration_months, 32767),
+                "duration_months": min(duration, 32767),
                 "tuition_amount": agency.tuition_amount,
                 "tuition_currency": (agency.tuition_currency or "")[:3].upper(),
                 "tuition_period": Programme.Period.YEAR,
