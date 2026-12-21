@@ -304,6 +304,11 @@ class ChecklistItemInstance(BaseModel):
         on_delete=models.SET_NULL,
         related_name="checklist_items",
     )
+    data_spec = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="The questions this item asks, snapshotted (see apps.applications.answers).",
+    )
     data = models.JSONField(
         default=dict, blank=True, help_text="Inline structured answers (e.g. {'ielts_overall': 6.5})."
     )

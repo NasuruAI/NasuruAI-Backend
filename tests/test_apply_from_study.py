@@ -60,3 +60,108 @@ class TestApplyFromStudy:
             format="json",
         )
         assert response.status_code == 400 and "programme" in response.json()
+
+
+QUESTIONS = {
+    "fields": [
+        {
+            "key": "qualification",
+            "label": "Highest qualification",
+            "type": "select",
+            "options": ["HND", "BSc"],
+        },
+        {"key": "year", "label": "Year you finished", "type": "number"},
+        {"key": "refused", "label": "Ever refused a visa?", "type": "boolean"},
+        {"key": "gap", "label": "Explain any gap", "type": "textarea", "required": False},
+    ]
+}
+
+
+@pytest.fixture
+def questionnaire(requirement_set, category):
+    from apps.schools.models import RequirementItem
+
+    return RequirementItem.objects.create(
+        requirement_set=requirement_set,
+        category=category,
+        label="Application questionnaire",
+        evidence_type="form",
+        data_spec=QUESTIONS,
+    )
+
+
+@pytest.mark.django_db
+class TestAnsweringRequirements:
+    def _apply(self, api, school, programme) -> tuple[str, dict]:
+        created = api.post(
+            "/api/applications/",
+            {"school": str(school.pk), "programme": str(programme.pk), "intake": "October 2027"},
+            format="json",
+        ).json()
+        items = api.get(f"/api/applications/{created['id']}/checklist/").json()["items"]
+        return created["id"], next(item for item in items if item["label"] == "Application questionnaire")
+
+    def test_answers_are_checked_saved_and_sent_for_review(
+        self, as_student, school, programme, requirement_set, questionnaire
+    ):
+        _, item = self._apply(as_student, school, programme)
+        assert [q["key"] for q in item["questions"]] == ["qualification", "year", "refused", "gap"]
+        url = f"/api/checklist-items/{item['id']}/answer/"
+
+        bad = as_student.post(url, {"data": {"qualification": "PhD", "year": "soon"}}, format="json")
+        assert bad.status_code == 400
+        assert set(bad.json()["data"]) == {"qualification", "year", "refused"}
+
+        good = as_student.post(
+            url,
+            {"data": {"qualification": "HND", "year": "2021", "refused": False, "extra": "dropped"}},
+            format="json",
+        )
+        assert good.status_code == 200, good.json()
+        assert good.json()["status"] == "pending_review"
+
+        from apps.applications.models import ChecklistItemInstance
+
+        saved = ChecklistItemInstance.objects.get(pk=item["id"])
+        assert saved.data == {"qualification": "HND", "year": 2021, "refused": False}
+
+    def test_only_the_owner_answers_and_settled_items_stay_settled(
+        self, as_student, api, student, other_student, school, programme, requirement_set, questionnaire
+    ):
+        _, item = self._apply(as_student, school, programme)
+        url = f"/api/checklist-items/{item['id']}/answer/"
+        api.force_authenticate(user=other_student.user)
+        assert api.post(url, {"data": {}}, format="json").status_code == 404
+
+        from apps.applications.models import ChecklistItemInstance
+
+        ChecklistItemInstance.objects.filter(pk=item["id"]).update(status="verified")
+        api.force_authenticate(user=student.user)
+        answer = {"qualification": "BSc", "year": 2020, "refused": True}
+        assert api.post(url, {"data": answer}, format="json").status_code == 409
+
+    def test_a_document_item_has_nothing_to_answer(self, as_student, school, programme, requirement_set):
+        app_id = as_student.post(
+            "/api/applications/",
+            {"school": str(school.pk), "programme": str(programme.pk), "intake": "October 2027"},
+            format="json",
+        ).json()["id"]
+        item = as_student.get(f"/api/applications/{app_id}/checklist/").json()["items"][0]
+        assert item["questions"] == []
+        response = as_student.post(f"/api/checklist-items/{item['id']}/answer/", {"data": {}}, format="json")
+        assert response.status_code == 400
+
+
+def test_the_default_set_gains_the_questionnaire_once(db):
+    from django.core.management import call_command
+
+    from apps.schools.models import RequirementItem, SchoolRequirementSet
+
+    call_command("seed_default_requirements")
+    default = SchoolRequirementSet.objects.get(is_default=True)
+    item = default.items.get(label="Application questionnaire")
+    assert item.evidence_type == "form" and len(item.data_spec["fields"]) == 8
+    item.delete()  # a default seeded before the questionnaire existed
+    call_command("seed_default_requirements")
+    call_command("seed_default_requirements")
+    assert RequirementItem.objects.filter(label="Application questionnaire").count() == 1

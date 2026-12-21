@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from . import answers
 from .models import (
     Application,
     ChecklistInstance,
@@ -67,6 +68,12 @@ class ChecklistItemSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     document = StudentDocumentSerializer(read_only=True)
 
+    questions = serializers.SerializerMethodField()
+
+    def get_questions(self, obj) -> list[dict]:
+        """What the item asks, for the student to answer (``answers.questions``)."""
+        return answers.questions(obj.data_spec)
+
     class Meta:
         model = ChecklistItemInstance
         fields: tuple[str, ...] = (
@@ -89,6 +96,7 @@ class ChecklistItemSerializer(serializers.ModelSerializer):
             "status_display",
             "rejection_reason",
             "student_note",
+            "questions",
             "data",
             "document",
             "reviewed_at",
@@ -270,3 +278,11 @@ class ReviewItemSerializer(serializers.Serializer):
                 {"reason": ["Tell the student what was wrong so they can fix it."]}
             )
         return attrs
+
+
+class AnswerItemSerializer(serializers.Serializer):
+    """A student's answers to a checklist item's questions (``answers``), keyed
+    by question; or, for a task, just an optional note that it's done."""
+
+    data = serializers.DictField(required=False)  # type: ignore[assignment]  # an API field named 'data'
+    note = serializers.CharField(required=False, allow_blank=True, max_length=2000)

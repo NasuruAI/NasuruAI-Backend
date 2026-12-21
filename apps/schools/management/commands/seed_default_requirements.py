@@ -137,6 +137,71 @@ DEFAULT_REQUIREMENTS = [
 
 DEFAULT_SET_NAME = "Standard document checklist"
 
+#: The portal questionnaire: answered in the app, not uploaded. Its questions
+#: follow ``apps.applications.answers``.
+QUESTIONNAIRE_CATEGORY = "Application Forms"
+QUESTIONNAIRE_LABEL = "Application questionnaire"
+QUESTIONNAIRE_HELP = "A few questions the school asks every applicant. Answer them here."
+QUESTIONNAIRE_SPEC: dict = {
+    "fields": [
+        {
+            "key": "highest_qualification",
+            "label": "Your highest qualification",
+            "type": "select",
+            "options": [
+                "SSCE / WAEC / NECO",
+                "OND",
+                "HND",
+                "Bachelor's degree",
+                "Master's degree",
+                "PhD",
+            ],
+        },
+        {"key": "institution", "label": "Where you studied it", "type": "text"},
+        {"key": "graduation_year", "label": "Year you finished", "type": "number"},
+        {
+            "key": "english_test",
+            "label": "English test you've taken or booked",
+            "type": "select",
+            "options": ["IELTS", "TOEFL", "PTE", "Duolingo", "None yet", "Exempt (WAEC English)"],
+        },
+        {"key": "visa_refusals", "label": "Have you ever been refused a visa?", "type": "boolean"},
+        {
+            "key": "refusal_details",
+            "label": "If yes: which country, and when?",
+            "type": "textarea",
+            "required": False,
+        },
+        {
+            "key": "study_gap",
+            "label": "Explain any gap in your education or work",
+            "type": "textarea",
+            "required": False,
+            "help": "Leave blank if there's none.",
+        },
+        {"key": "funding", "label": "How will you pay for your studies?", "type": "textarea"},
+    ]
+}
+
+
+def add_questionnaire(requirement_set, category) -> bool:
+    """Add the questionnaire to a set that lacks it; True if it was added."""
+    if requirement_set.items.filter(label=QUESTIONNAIRE_LABEL).exists():
+        return False
+    RequirementItem.objects.create(
+        requirement_set=requirement_set,
+        category=category,
+        label=QUESTIONNAIRE_LABEL,
+        help_text=QUESTIONNAIRE_HELP,
+        is_required=True,
+        priority="high",
+        evidence_type=RequirementItem.Evidence.FORM,
+        accepted_file_types=[],
+        data_spec=QUESTIONNAIRE_SPEC,
+        display_order=0,
+    )
+    return True
+
 
 class Command(BaseCommand):
     help = "Seed the global default (fallback) requirement set used when a school has none."
@@ -145,8 +210,17 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         existing = SchoolRequirementSet.objects.filter(is_default=True).first()
         if existing:
+            # Only ever adds the questionnaire, and only to new applications:
+            # existing checklists are snapshots and keep what they had.
+            category, _ = RequirementCategory.objects.get_or_create(
+                name=QUESTIONNAIRE_CATEGORY, defaults={"display_order": 30}
+            )
+            added = add_questionnaire(existing, category)
             self.stdout.write(
-                self.style.WARNING(f"A default requirement set already exists ({existing}); left untouched.")
+                self.style.WARNING(
+                    f"A default requirement set already exists ({existing}); "
+                    + ("added the application questionnaire." if added else "left untouched.")
+                )
             )
             return
 
@@ -187,6 +261,7 @@ class Command(BaseCommand):
                 expires_after_months=expires_months,
                 display_order=index,
             )
+        add_questionnaire(requirement_set, categories[QUESTIONNAIRE_CATEGORY])
         requirement_set.publish()
         self.stdout.write(
             self.style.SUCCESS(

@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -18,6 +19,7 @@ from apps.accounts.permissions import (
 from apps.core import audit
 from apps.core.auth import authenticated_user, request_dict
 
+from . import answers
 from .models import (
     Application,
     ChecklistItemInstance,
@@ -25,6 +27,7 @@ from .models import (
     StudentDocument,
 )
 from .serializers import (
+    AnswerItemSerializer,
     ApplicationSerializer,
     ChecklistItemSerializer,
     ChecklistSerializer,
@@ -292,6 +295,50 @@ class ChecklistItemViewSet(ReadOnlyModelViewSet):
             target_label=f"Upload for {item.label}",
         )
         return Response(ChecklistItemSerializer(item).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(request=AnswerItemSerializer, responses={200: ChecklistItemSerializer})
+    @action(detail=True, methods=["post"])
+    @transaction.atomic
+    def answer(self, request, pk=None):
+        """Save a student's answers to an item's questions, or mark a task done.
+
+        Either way the item goes to staff for review, like an upload. Answers
+        are checked against the item's own snapshotted questions. A document +
+        form item waits for its file before it's reviewed.
+        """
+        item = self.get_object()
+        if is_staff_user(request.user) and not request.user.is_superuser:
+            return Response({"detail": "Answers are given by the student."}, status=status.HTTP_403_FORBIDDEN)
+        Status = ChecklistItemInstance.Status
+        if item.status in (Status.VERIFIED, Status.WAIVED, Status.NOT_APPLICABLE):
+            return Response(
+                {"detail": "This requirement is already settled."}, status=status.HTTP_409_CONFLICT
+            )
+        asks = answers.questions(item.data_spec)
+        if item.evidence_type not in ("form", "document_and_form", "task") or (
+            item.evidence_type != "task" and not asks
+        ):
+            return Response(
+                {"detail": "This requirement has no questions to answer."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        body = AnswerItemSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        if asks:
+            item.data = answers.clean_answers(item.data_spec, body.validated_data.get("data") or {})
+        item.student_note = body.validated_data.get("note", item.student_note)
+        waiting_for_file = item.evidence_type == "document_and_form" and not item.document_id
+        item.status = Status.IN_PROGRESS if waiting_for_file else Status.PENDING_REVIEW
+        item.rejection_reason = ""
+        item.save(update_fields=["data", "student_note", "status", "rejection_reason", "updated_at"])
+        item.checklist.recalculate()
+        audit.record(
+            "update",
+            target=item,
+            actor=request.user,
+            metadata={"answered": sorted(item.data)},
+            target_label=f"Answers for {item.label}",
+        )
+        return Response(ChecklistItemSerializer(item).data)
 
     @action(detail=True, methods=["post"], permission_classes=[HasAdminPermission])
     def review(self, request, pk=None):
