@@ -104,6 +104,7 @@ def _snapshot_fields(item: RequirementItem, application: Application) -> dict:
         "is_required": item.is_required,
         "priority": item.priority,
         "evidence_type": item.evidence_type,
+        "data_spec": item.data_spec or {},
         "accepted_file_types": item.accepted_file_types,
         "max_file_size_mb": item.max_file_size_mb,
         "allow_multiple_files": item.allow_multiple_files,

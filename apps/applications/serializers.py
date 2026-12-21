@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from . import answers
 from .models import (
     Application,
     ChecklistInstance,
@@ -67,6 +68,12 @@ class ChecklistItemSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     document = StudentDocumentSerializer(read_only=True)
 
+    questions = serializers.SerializerMethodField()
+
+    def get_questions(self, obj) -> list[dict]:
+        """What the item asks, for the student to answer (``answers.questions``)."""
+        return answers.questions(obj.data_spec)
+
     class Meta:
         model = ChecklistItemInstance
         fields: tuple[str, ...] = (
@@ -89,6 +96,7 @@ class ChecklistItemSerializer(serializers.ModelSerializer):
             "status_display",
             "rejection_reason",
             "student_note",
+            "questions",
             "data",
             "document",
             "reviewed_at",
@@ -141,6 +149,9 @@ class ChecklistSummarySerializer(serializers.ModelSerializer):
 
 class ApplicationSerializer(serializers.ModelSerializer):
     school_name = serializers.CharField(source="school.name", read_only=True)
+    school_city = serializers.CharField(source="school.city", read_only=True)
+    school_country = serializers.CharField(source="school.country.name", read_only=True, default=None)
+    school_logo_url = serializers.SerializerMethodField()
     programme_name = serializers.CharField(source="programme.name", read_only=True, default=None)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     checklist = ChecklistSummarySerializer(read_only=True)
@@ -152,6 +163,9 @@ class ApplicationSerializer(serializers.ModelSerializer):
             "student",
             "school",
             "school_name",
+            "school_city",
+            "school_country",
+            "school_logo_url",
             "programme",
             "programme_name",
             "intake",
@@ -175,6 +189,19 @@ class ApplicationSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         )
+
+    def validate(self, attrs):
+        school = attrs.get("school") or getattr(self.instance, "school", None)
+        programme = attrs.get("programme")
+        if programme is not None and school is not None and programme.school_id != school.pk:
+            raise serializers.ValidationError({"programme": ["That programme isn't offered by this school."]})
+        return attrs
+
+    def get_school_logo_url(self, obj) -> str | None:
+        """The school's logo: an uploaded one, else ApplyBoard's."""
+        if obj.school.logo:
+            return obj.school.logo.url
+        return ((obj.school.attributes or {}).get("applyboard") or {}).get("logo_url") or None
 
 
 class StaffApplicationSerializer(ApplicationSerializer):
@@ -251,3 +278,11 @@ class ReviewItemSerializer(serializers.Serializer):
                 {"reason": ["Tell the student what was wrong so they can fix it."]}
             )
         return attrs
+
+
+class AnswerItemSerializer(serializers.Serializer):
+    """A student's answers to a checklist item's questions (``answers``), keyed
+    by question; or, for a task, just an optional note that it's done."""
+
+    data = serializers.DictField(required=False)  # type: ignore[assignment]  # an API field named 'data'
+    note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
