@@ -8,13 +8,15 @@ import pytest
 from django.core.management import CommandError, call_command
 from django.utils import timezone
 from rest_framework.test import APIClient
+from study_factories import make_programme, make_school
 
 from apps.candidates import services as candidate_services
 from apps.catalogue import grades
-from apps.catalogue.models import Institution, Intake, Programme, Requirement, Scholarship
+from apps.catalogue.models import Intake, Requirement, Scholarship
 from apps.catalogue.signals import deadline_changed
 from apps.pathways.models import RouteCost
 from apps.rules.models import Route
+from apps.schools.models import Programme, School
 from apps.sources.models import FxRate, Source
 
 pytestmark = pytest.mark.django_db
@@ -61,17 +63,10 @@ def uk(source, rates):
             ("living", "Living costs", "1000", "GBP", "month", 1),
         ],
     )
-    lse = Institution.objects.create(
-        name="Example University",
-        normalized_name="example university",
-        country="GB",
-        city="London",
-        licensed_student_sponsor=True,
-        source=source,
-    )
-    cheap = Programme.objects.create(
-        institution=lse,
-        name="MSc Data Science",
+    lse = make_school("Example University", "GB", city="London", licensed_student_sponsor=True)
+    cheap = make_programme(
+        lse,
+        "MSc Data Science",
         level="master",
         subject="Data Science",
         duration_months=12,
@@ -80,9 +75,9 @@ def uk(source, rates):
         post_study_work=True,
         source=source,
     )
-    pricey = Programme.objects.create(
-        institution=lse,
-        name="MSc Business Analytics",
+    pricey = make_programme(
+        lse,
+        "MSc Business Analytics",
         level="master",
         subject="Analytics",
         duration_months=12,
@@ -90,9 +85,9 @@ def uk(source, rates):
         tuition_currency="GBP",
         source=source,
     )
-    elite = Programme.objects.create(
-        institution=lse,
-        name="MSc Mathematics",
+    elite = make_programme(
+        lse,
+        "MSc Mathematics",
         level="master",
         subject="Mathematics",
         duration_months=12,
@@ -228,12 +223,10 @@ def test_germany_counts_semesters_and_keeps_the_blocked_account_apart(ai_client,
             ("proof_of_funds", "Blocked account", "11904", "EUR", "once", 1),
         ],
     )
-    tum = Institution.objects.create(
-        name="Example TU", normalized_name="example tu", country="DE", source=source
-    )
-    programme = Programme.objects.create(
-        institution=tum,
-        name="M.Sc. Informatics",
+    tum = make_school("Example TU", "DE")
+    programme = make_programme(
+        tum,
+        "M.Sc. Informatics",
         level="master",
         duration_months=24,
         tuition_amount=Decimal("150"),
@@ -254,9 +247,9 @@ def test_germany_counts_semesters_and_keeps_the_blocked_account_apart(ai_client,
 
 
 def test_incomplete_costs_say_what_is_missing_and_sort_last(ai_client, candidate, uk, source):
-    unknown = Programme.objects.create(
-        institution=uk["institution"],
-        name="MSc Unknown Fees",
+    unknown = make_programme(
+        uk["institution"],
+        "MSc Unknown Fees",
         level="master",
         duration_months=12,
         source=source,
@@ -326,7 +319,7 @@ def test_extra_filters_narrow_the_results(ai_client, candidate, uk):
     cheap_only = ai_client.get(f"{BASE}/study/programmes/", {"tuition_max": "70000000"})
     assert titles(cheap_only) == ["MSc Data Science"]
 
-    intake = uk["cheap"].intakes.get()
+    intake = uk["cheap"].study_intakes.get()
     within = ai_client.get(
         f"{BASE}/study/programmes/", {"intake_within": (intake.deadline - timezone.localdate()).days}
     )
@@ -452,9 +445,7 @@ def test_featured_scholarships_lead_the_eligible_list(ai_client, candidate, sour
 
 
 def test_featured_endpoint_is_public_and_shows_only_open_general_featured_awards(source):
-    institution = Institution.objects.create(
-        name="Example University", normalized_name="example university", country="GB", source=source
-    )
+    institution = make_school("Example University", "GB")
 
     def make(name, **extra):
         return Scholarship.objects.create(
@@ -486,14 +477,22 @@ def test_my_grade_shows_the_working(ai_client, candidate):
 
 
 def test_catalogue_editing_is_for_researchers(ai_client, researcher_client, uk, source):
+    cheap = uk["cheap"]
     assert ai_client.get(f"{BASE}/staff/programmes/").status_code == 403
-    response = researcher_client.post(
-        f"{BASE}/staff/institutions/",
-        {"name": "New University", "country": "ie", "source": str(source.pk)},
+    listed = researcher_client.get(f"{BASE}/staff/programmes/", {"search": "Data Science"})
+    assert listed.status_code == 200
+    response = researcher_client.patch(
+        f"{BASE}/staff/programmes/{cheap.pk}/",
+        {"subject": "Data and AI", "pgwp_eligible": False, "name": "Renamed", "tuition_amount": "1"},
         format="json",
     )
-    assert response.status_code == 201 and response.data["country"] == "IE"
-    assert Institution.objects.get(pk=response.data["id"]).normalized_name == "new university"
+    assert response.status_code == 200 and response.data["school"] == "Example University"
+    cheap.refresh_from_db()
+    # The study details are the researcher's; the programme itself stays the agency's.
+    assert (cheap.subject, cheap.name, cheap.tuition_amount) == ("Data and AI", "MSc Data Science", 20000)
+    # Programmes are created and removed in the agency's catalogue, not here.
+    assert researcher_client.post(f"{BASE}/staff/programmes/", {}, format="json").status_code == 405
+    assert researcher_client.delete(f"{BASE}/staff/programmes/{cheap.pk}/").status_code == 405
 
 
 def test_moving_a_deadline_is_announced_for_reminders(
@@ -539,8 +538,8 @@ def test_import_upserts_and_reports_bad_rows(tmp_path, source):
         "--source-url",
         "https://www.canada.ca/dli",
     )
-    college = Institution.objects.get(country="CA")
-    assert college.dli_number == "O19395677382" and not college.is_stale
+    college = School.objects.get(country__iso_code="CA")
+    assert (college.name, college.city, college.dli_number) == ("Example College", "Toronto", "O19395677382")
 
     programmes = tmp_path / "p.csv"
     programmes.write_text(
@@ -561,6 +560,7 @@ def test_import_upserts_and_reports_bad_rows(tmp_path, source):
     )
     programme = Programme.objects.get()
     assert (programme.tuition_amount, programme.pgwp_eligible) == (Decimal("18500.00"), True)
+    assert (programme.school, programme.study_level, programme.is_stale) == (college, "diploma", False)
     call_command(
         "import_catalogue",
         "--kind",
@@ -587,16 +587,17 @@ def test_seed_vocational_programs_adds_the_nursing_ausbildung(db):
     """The curated Ausbildung set leads with nursing (recommended), paid, B2."""
     call_command("seed_vocational_programs")
 
-    vocational = Programme.objects.filter(level=Programme.Level.VOCATIONAL)
+    vocational = Programme.objects.filter(study_level=Programme.StudyLevel.VOCATIONAL)
     assert vocational.count() >= 6
     nursing = vocational.get(recommended=True)
     assert "Nursing" in nursing.name
     assert nursing.training_pay  # it is paid, not tuition
     assert nursing.tuition_amount == 0
-    assert nursing.requirements.get(kind=Requirement.Kind.GERMAN_LEVEL).value == "B2"
-    assert nursing.intakes.exists()
+    assert nursing.entry_requirements.get(kind=Requirement.Kind.GERMAN_LEVEL).value == "B2"
+    assert nursing.study_intakes.exists()
+    assert (nursing.language, nursing.school.country_code, nursing.school.kind) == ("de", "DE", "training")
     # Seeded stale until a researcher verifies the pay and levels.
     assert nursing.is_stale
 
     call_command("seed_vocational_programs")  # idempotent
-    assert Programme.objects.filter(level=Programme.Level.VOCATIONAL, recommended=True).count() == 1
+    assert Programme.objects.filter(study_level="vocational", recommended=True).count() == 1

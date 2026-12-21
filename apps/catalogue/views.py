@@ -15,12 +15,12 @@ from rest_framework.views import APIView
 from apps.accounts.permissions import HasAdminPermission
 from apps.candidates import services as candidate_services
 from apps.candidates.models import DESTINATIONS
+from apps.schools.models import Programme
 from apps.sources.views import ResearchPermission
 
 from . import grades, handoff, services
-from .models import AgencyHandoff, Institution, Intake, Programme, Requirement, Scholarship
+from .models import AgencyHandoff, Intake, Requirement, Scholarship
 from .serializers import (
-    CatalogueInstitutionSerializer,
     CatalogueIntakeSerializer,
     CatalogueProgrammeSerializer,
     CataloguePublicScholarshipSerializer,
@@ -58,7 +58,7 @@ class ProgrammeSearchView(APIView):
         operation_id="ai_study_programmes_list",
         parameters=[
             OpenApiParameter("country", str, description="Defaults to the active destination."),
-            OpenApiParameter("level", str, enum=list(Programme.Level.values)),
+            OpenApiParameter("level", str, enum=list(Programme.StudyLevel.values)),
             OpenApiParameter("q", str, description="Words in the programme name or subject."),
             OpenApiParameter("subject", str, description="Words in the programme's subject only."),
             OpenApiParameter("city", str, description="Words in the institution's city."),
@@ -130,7 +130,7 @@ class ProgrammeDetailView(APIView):
         programme = get_object_or_404(services.programme_queryset(), pk=programme_id)
         applicant = services.applicant_for(_candidate(request))
         evaluated = services.evaluate(
-            programme, applicant, services.route_costs_for(programme.institution.country)
+            programme, applicant, services.route_costs_for(programme.school.country_code)
         )
         return Response(programme_result(programme, evaluated, detail=True))
 
@@ -141,7 +141,7 @@ class ScholarshipSearchView(APIView):
     @extend_schema(
         parameters=[
             OpenApiParameter("country", str),
-            OpenApiParameter("level", str, enum=list(Programme.Level.values)),
+            OpenApiParameter("level", str, enum=list(Programme.StudyLevel.values)),
         ],
         responses=CataloguePublicScholarshipSerializer(many=True),
     )
@@ -186,7 +186,7 @@ class ScholarshipDetailView(APIView):
     @extend_schema(
         parameters=[
             OpenApiParameter("country", str, description="Defaults to the active destination."),
-            OpenApiParameter("level", str, enum=list(Programme.Level.values)),
+            OpenApiParameter("level", str, enum=list(Programme.StudyLevel.values)),
         ],
         responses={200: ScholarshipDetailSerializer},
     )
@@ -243,20 +243,17 @@ class _Research(APIView):
     required_admin_permission = "can_research"
 
 
-class StaffInstitutionViewSet(_Research, viewsets.ModelViewSet):
-    serializer_class = CatalogueInstitutionSerializer
-    queryset = Institution.objects.select_related("source")
-    filterset_fields = ("country", "kind", "licensed_student_sponsor")
-    search_fields = ("name", "city")
-
-
 class StaffProgrammeViewSet(_Research, viewsets.ModelViewSet):
+    """The study details of the agency's programmes. Programmes are created and
+    removed in the agency's own catalogue, so this only reads and edits."""
+
     serializer_class = CatalogueProgrammeSerializer
-    queryset = Programme.objects.select_related("institution", "source").prefetch_related(
-        "requirements", "intakes"
+    http_method_names = ["get", "patch", "head", "options"]
+    queryset = Programme.objects.select_related("school__country", "source").prefetch_related(
+        "entry_requirements", "study_intakes"
     )
-    filterset_fields = ("institution", "level", "language", "is_active")
-    search_fields = ("name", "subject", "institution__name")
+    filterset_fields = ("school", "study_level", "language", "is_active", "recommended")
+    search_fields = ("name", "subject", "school__name")
 
 
 class StaffRequirementViewSet(_Research, viewsets.ModelViewSet):
@@ -304,7 +301,7 @@ class HandoffListView(APIView):
     @extend_schema(operation_id="ai_handoff_list", responses={200: HandoffSerializer(many=True)})
     def get(self, request):
         candidate = candidate_services.get_or_create_candidate(request.user)
-        rows = AgencyHandoff.objects.filter(candidate=candidate).prefetch_related("programmes__institution")
+        rows = AgencyHandoff.objects.filter(candidate=candidate).prefetch_related("programmes__school")
         return Response(HandoffSerializer(rows, many=True).data)
 
     @extend_schema(
@@ -348,7 +345,7 @@ class StaffHandoffViewSet(viewsets.ModelViewSet):
     http_method_names = ["get", "patch", "head", "options"]
     filterset_fields = ("status", "assigned_to")
     queryset = AgencyHandoff.objects.select_related("candidate__user", "assigned_to").prefetch_related(
-        "programmes__institution", "candidate__destinations"
+        "programmes__school", "candidate__destinations"
     )
 
     def perform_update(self, serializer):

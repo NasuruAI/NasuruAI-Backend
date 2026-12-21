@@ -1,20 +1,22 @@
-"""apps.catalogue.bridge: the agency's programmes reach study search."""
+"""Study search reads the agency's programmes table directly: no copy.
+
+``apps.schools.study`` works out what search needs from each programme's own
+fields on save; ``apps.catalogue.intakes`` turns its intake dates into rows."""
 
 from datetime import date
 from decimal import Decimal
 
 import pytest
-from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.candidates import services as candidate_services
-from apps.catalogue import bridge
-from apps.catalogue.models import Institution, Intake, Programme
+from apps.catalogue import intakes
+from apps.catalogue.models import Intake
 from apps.catalogue.signals import deadline_changed
-from apps.schools.models import Country, School
-from apps.schools.models import Programme as AgencyProgramme
+from apps.schools import study
+from apps.schools.models import Country, Programme, School
 from apps.sources import fx
 from apps.sources.models import FxRate, Source
 
@@ -22,12 +24,13 @@ pytestmark = pytest.mark.django_db
 BASE = "/api/ai/v1"
 
 
-def applyboard(level, intakes):
+def applyboard(level, dates, **extra):
     return {
         "applyboard": {
             "program_level": level,
-            "program_intakes": intakes,
+            "program_intakes": dates,
             "imported_at": "2026-12-01T10:00:00+00:00",
+            **extra,
         }
     }
 
@@ -38,7 +41,7 @@ def germany(db):
     school = School.objects.create(
         name="Example University of Applied Sciences", slug="example-uas", country=country, city="Berlin"
     )
-    master = AgencyProgramme.objects.create(
+    master = Programme.objects.create(
         school=school,
         name="M.Sc. Data Science",
         slug="msc-data-science",
@@ -52,7 +55,7 @@ def germany(db):
             [{"startDate": "2027-10-01", "openDate": "2027-03-01", "submissionDeadline": "2027-07-15"}],
         ),
     )
-    diploma = AgencyProgramme.objects.create(
+    diploma = Programme.objects.create(
         school=school,
         name="Certificate in Logistics",
         slug="cert-logistics",
@@ -63,61 +66,51 @@ def germany(db):
         language_of_instruction="deu",
         attributes=applyboard("certificate", [{"startDate": "2027-04-01"}]),
     )
-    AgencyProgramme.objects.create(
+    language = Programme.objects.create(
         school=school, name="German A1", slug="german-a1", level="language", duration_months=3
     )
-    AgencyProgramme.objects.create(
+    no_length = Programme.objects.create(
         school=school, name="B.A. Design", slug="ba-design", level="undergraduate", duration_months=None
     )
-    return {"school": school, "master": master, "diploma": diploma}
+    return {
+        "school": school,
+        "master": master,
+        "diploma": diploma,
+        "language": language,
+        "no_length": no_length,
+    }
 
 
-def test_sync_copies_schools_programmes_and_intakes(germany):
-    result = bridge.sync(["DE"])
+def test_saving_a_programme_fills_in_what_study_search_reads(germany):
+    master, diploma = germany["master"], germany["diploma"]
+    assert (master.study_level, master.language, master.duration_months) == ("master", "en", 24)
+    assert (diploma.study_level, diploma.language) == ("diploma", "de")
+    assert germany["language"].study_level == ""  # a language course isn't a study programme
+    assert germany["no_length"].study_level == "bachelor"  # from the agency's own level
 
-    assert (result.created, result.institutions, result.intakes) == (2, 1, 2)
-    assert result.skipped == {"no duration": 1, "not a study programme (school or language course)": 1}
-    institution = Institution.objects.get(country="DE")
-    assert institution.name == "Example University of Applied Sciences" and institution.city == "Berlin"
-
-    master = Programme.objects.get(external_ref=f"schools:{germany['master'].pk}")
-    assert (master.level, master.language, master.duration_months) == ("master", "en", 24)
-    assert master.tuition_amount == Decimal("0") and master.tuition_currency == "EUR"
-    assert master.source.url == bridge.SOURCE_URL
-    assert master.verified_at.date() == date(2026, 12, 1)
-    intake = master.intakes.get()
-    assert (intake.starts_on, intake.applications_open, intake.deadline) == (
-        date(2027, 10, 1),
-        date(2027, 3, 1),
-        date(2027, 7, 15),
-    )
-
-    diploma = Programme.objects.get(external_ref=f"schools:{germany['diploma'].pk}")
-    assert (diploma.level, diploma.language) == ("diploma", "de")
+    # A researcher's level is kept, unless ApplyBoard says otherwise.
+    germany["no_length"].study_level = "foundation"
+    germany["no_length"].save()
+    germany["no_length"].refresh_from_db()
+    assert germany["no_length"].study_level == "foundation"
+    master.study_level = "doctorate"
+    master.save(update_fields=["study_level"])
+    master.refresh_from_db()
+    assert master.study_level == "master"
 
 
 def test_programme_length_comes_from_applyboard_when_the_agency_field_is_empty(germany):
     # On prod most Canadian, US and UK rows carry their length only in the
-    # ApplyBoard data, in months; without this they were all skipped.
-    bachelor = AgencyProgramme.objects.create(
+    # ApplyBoard data, in months.
+    bachelor = Programme.objects.create(
         school=germany["school"],
         name="BSc Computer Science",
         slug="bsc-cs",
         level="undergraduate",
         duration_months=None,
-        attributes={
-            "applyboard": {
-                **applyboard("bachelors_degree", [])["applyboard"],
-                "max_length": 48,
-                "min_length": 48,
-            }
-        },
+        attributes=applyboard("bachelors", [], max_length=48, min_length=48),
     )
-    result = bridge.sync(["DE"])
-
-    assert result.created == 3
-    assert result.skipped["no duration"] == 1  # B.A. Design has no length anywhere
-    assert Programme.objects.get(external_ref=f"schools:{bachelor.pk}").duration_months == 48
+    assert (bachelor.study_level, bachelor.duration_months) == ("bachelor", 48)
 
 
 @pytest.mark.parametrize(
@@ -132,22 +125,43 @@ def test_programme_length_comes_from_applyboard_when_the_agency_field_is_empty(g
     ],
 )
 def test_duration_of(field, applyboard_data, months):
-    programme = AgencyProgramme(duration_months=field, attributes={"applyboard": applyboard_data})
-    assert bridge.duration_of(programme) == months
+    programme = Programme(duration_months=field, attributes={"applyboard": applyboard_data})
+    assert study.duration_of(programme) == months
 
 
-def test_sync_is_idempotent_moves_deadlines_and_deactivates(germany, django_capture_on_commit_callbacks):
-    bridge.sync(["DE"])
-    intake = Intake.objects.get(programme__external_ref=f"schools:{germany['master'].pk}")
+def test_refresh_fills_rows_written_in_bulk(germany):
+    Programme.objects.bulk_create(
+        [
+            Programme(
+                school=germany["school"],
+                name="PhD Physics",
+                slug="phd-physics",
+                language_of_instruction="German",
+                attributes=applyboard("doctoral_phd", [], max_length=36),
+            )
+        ]
+    )
+    phd = Programme.objects.get(slug="phd-physics")
+    assert phd.study_level == ""  # bulk_create skips save()
+    assert study.refresh(Programme.objects.all()) == 1
+    phd.refresh_from_db()
+    assert (phd.study_level, phd.language, phd.duration_months) == ("doctorate", "de", 36)
+
+
+def test_sync_adds_intakes_moves_deadlines_and_is_idempotent(germany, django_capture_on_commit_callbacks):
+    assert intakes.sync(["DE"]) == {"refreshed": 0, "intakes": 2}
+    intake = Intake.objects.get(programme=germany["master"])
+    assert (intake.starts_on, intake.applications_open, intake.deadline) == (
+        date(2027, 10, 1),
+        date(2027, 3, 1),
+        date(2027, 7, 15),
+    )
 
     master = germany["master"]
     master.attributes = applyboard(
         "masters_degree", [{"startDate": "2027-10-01", "submissionDeadline": "2027-06-30"}]
     )
     master.save()
-    germany["diploma"].archived_at = timezone.now()
-    germany["diploma"].save()
-
     heard = []
 
     def listener(sender, **kwargs):
@@ -156,16 +170,12 @@ def test_sync_is_idempotent_moves_deadlines_and_deactivates(germany, django_capt
     deadline_changed.connect(listener)
     try:
         with django_capture_on_commit_callbacks(execute=True):
-            result = bridge.sync(["DE"])
+            assert intakes.sync(["DE"])["intakes"] == 0
     finally:
         deadline_changed.disconnect(listener)
-
-    assert (result.created, result.updated, result.deactivated, result.intakes) == (0, 1, 1, 0)
-    assert Programme.objects.filter(external_ref__startswith="schools:").count() == 2
     intake.refresh_from_db()
     assert intake.deadline == date(2027, 6, 30)  # the same intake row, moved
     assert heard == [{"intake_id": intake.pk, "old": date(2027, 7, 15), "new": date(2027, 6, 30)}]
-    assert not Programme.objects.get(external_ref=f"schools:{germany['diploma'].pk}").is_active
 
 
 def test_a_deadline_after_the_start_is_dropped(germany):
@@ -174,31 +184,46 @@ def test_a_deadline_after_the_start_is_dropped(germany):
         "masters_degree", [{"startDate": "2027-10-01", "submissionDeadline": "2027-11-01"}]
     )
     master.save()
-    bridge.sync(["DE"])
-    assert Intake.objects.get(programme__external_ref=f"schools:{master.pk}").deadline is None
+    intakes.sync(["DE"])
+    assert Intake.objects.get(programme=master).deadline is None
 
 
-def test_synced_programmes_show_in_study_search_as_check_with_the_school(ai_client, ai_user, germany):
+def test_agency_programmes_show_in_study_search_as_check_with_the_school(ai_client, ai_user, germany):
     candidate = candidate_services.get_or_create_candidate(ai_user)
     candidate_services.choose_destination(candidate, "DE")
-    bridge.sync(["DE"])
 
     response = ai_client.get(f"{BASE}/study/programmes/")
     assert response.status_code == 200
-    assert response.data["count"] == 2
+    # Not the language course, and not the one with no length.
+    assert sorted(r["name"] for r in response.data["results"]) == [
+        "Certificate in Logistics",
+        "M.Sc. Data Science",
+    ]
     row = next(r for r in response.data["results"] if r["name"] == "M.Sc. Data Science")
+    assert row["id"] == str(germany["master"].pk)  # the agency's own programme
     assert row["admissibility"] == "maybe"
+    assert row["institution"] == {
+        "id": str(germany["school"].pk),
+        "name": "Example University of Applied Sciences",
+        "city": "Berlin",
+        "country": "DE",
+    }
+    assert row["source"]["name"] == "Nasuru Agency"  # entered by the agency, no outside source
 
     detail = ai_client.get(f"{BASE}/study/programmes/{row['id']}/").data
     assert detail["admissibility_checks"][-1]["outcome"] == "unknown"
     assert "entry requirements" in detail["admissibility_checks"][-1]["detail"]
 
 
-def test_the_command_syncs_and_rejects_unknown_destinations(germany, capsys):
-    call_command("sync_school_catalogue", "--country", "de")
-    assert "2 programmes added" in capsys.readouterr().out
-    with pytest.raises(CommandError):
-        call_command("sync_school_catalogue", "--country", "AU")
+def test_archived_or_inactive_programmes_and_schools_are_hidden(ai_client, ai_user, germany):
+    candidate = candidate_services.get_or_create_candidate(ai_user)
+    candidate_services.choose_destination(candidate, "DE")
+    germany["diploma"].archived_at = timezone.now()
+    germany["diploma"].save()
+    names = [r["name"] for r in ai_client.get(f"{BASE}/study/programmes/").data["results"]]
+    assert names == ["M.Sc. Data Science"]
+    School.objects.filter(pk=germany["school"].pk).update(is_active=False)
+    assert ai_client.get(f"{BASE}/study/programmes/").data["count"] == 0
 
 
 def test_rates_are_read_once_inside_cached_rates(db):
@@ -216,7 +241,6 @@ def test_rates_are_read_once_inside_cached_rates(db):
 def test_past_the_scoring_cap_cost_sorts_score_the_cheapest_first(ai_client, ai_user, germany, monkeypatch):
     candidate = candidate_services.get_or_create_candidate(ai_user)
     candidate_services.choose_destination(candidate, "DE")
-    bridge.sync(["DE"])
     monkeypatch.setattr("apps.catalogue.services.MAX_SCORED", 1)
 
     # "Certificate in Logistics" comes first by name, but the master's is tuition-free.

@@ -16,8 +16,9 @@ from django.utils import timezone
 from apps.accounts.models import AdminProfile, User
 from apps.notifications.models import Notification
 from apps.notifications.services import create_notification
+from apps.schools.models import Programme
 
-from .models import AgencyHandoff, Programme
+from .models import AgencyHandoff
 
 #: Bump when the wording changes, so every consent records what was read.
 DISCLOSURE_VERSION = "2026-09-24"

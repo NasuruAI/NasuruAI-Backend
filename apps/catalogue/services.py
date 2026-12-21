@@ -27,10 +27,11 @@ from apps.candidates import services as candidate_services
 from apps.candidates.models import ProfileFact
 from apps.pathways.models import RouteCost
 from apps.rules.models import Route
+from apps.schools.models import Programme
 from apps.sources import fx
 
 from . import grades
-from .models import Intake, Programme, Requirement, Scholarship
+from .models import Intake, Requirement, Scholarship
 
 LEVEL_RANK: dict[str | None, int] = {
     "secondary": 1,
@@ -186,7 +187,7 @@ def _check(requirement: Requirement, applicant: Applicant) -> tuple[str, str]:
 
 def admissibility(programme: Programme, applicant: Applicant) -> dict:
     checks, statuses = [], []
-    for requirement in programme.requirements.all():
+    for requirement in programme.entry_requirements.all():
         outcome, detail = _check(requirement, applicant)
         checks.append(
             {"kind": requirement.kind, "requirement": requirement.text, "outcome": outcome, "detail": detail}
@@ -253,7 +254,8 @@ def study_route(country: str) -> Route | None:
 
 
 def cost(programme: Programme, route_costs: list[RouteCost], scholarships: list[Scholarship]) -> dict:
-    months, years = programme.duration_months, _years(programme.duration_months)
+    months = programme.duration_months or 0  # search only shows programmes with one
+    years = _years(months)
     lines: list[dict] = []
     proof: list[dict] = []
     missing: list[str] = []
@@ -270,7 +272,7 @@ def cost(programme: Programme, route_costs: list[RouteCost], scholarships: list[
                 programme.tuition_currency or "EUR",
                 programme.tuition_amount * units,
                 source=programme.source,
-                verified_at=programme.verified_at,
+                verified_at=programme.verified_at or programme.updated_at,
                 stale=programme.is_stale,
                 per=programme.tuition_period,
             )
@@ -435,31 +437,40 @@ def scholarship_eligibility(
 
 
 def flags(programme: Programme) -> dict:
-    institution = programme.institution
+    school = programme.school
+    country = school.country_code
     return {
         "post_study_work": programme.post_study_work,
-        "pgwp_eligible": programme.pgwp_eligible if institution.country == "CA" else None,
-        "licensed_student_sponsor": institution.licensed_student_sponsor
-        if institution.country == "GB"
-        else None,
-        "designated_learning_institution": bool(institution.dli_number)
-        if institution.country == "CA"
-        else None,
+        "pgwp_eligible": programme.pgwp_eligible if country == "CA" else None,
+        "licensed_student_sponsor": school.licensed_student_sponsor if country == "GB" else None,
+        "designated_learning_institution": bool(school.dli_number) if country == "CA" else None,
         "shortage_subject": programme.shortage_subject,
     }
 
 
 def next_intake(programme: Programme) -> Intake | None:
     today = timezone.localdate()
-    upcoming = [i for i in programme.intakes.all() if (i.deadline or i.starts_on) >= today]
+    upcoming = [i for i in programme.study_intakes.all() if (i.deadline or i.starts_on) >= today]
     return upcoming[0] if upcoming else None
 
 
 def programme_queryset():
+    """Every programme study search can show: a study level (not a secondary
+    school or language course), a known length, and live at a live school."""
     return (
-        Programme.objects.filter(is_active=True)
-        .select_related("institution", "source")
-        .prefetch_related("requirements", Prefetch("intakes", queryset=Intake.objects.order_by("starts_on")))
+        Programme.objects.filter(
+            is_active=True,
+            archived_at__isnull=True,
+            school__is_active=True,
+            school__archived_at__isnull=True,
+            duration_months__isnull=False,
+        )
+        .exclude(study_level="")
+        .select_related("school__country", "source")
+        .prefetch_related(
+            "entry_requirements",
+            Prefetch("study_intakes", queryset=Intake.objects.order_by("starts_on")),
+        )
     )
 
 
@@ -471,9 +482,9 @@ def evaluate(
 ) -> dict:
     scholarships = eligible_scholarships(
         applicant,
-        country=programme.institution.country,
-        level=programme.level,
-        institution_id=programme.institution_id,
+        country=programme.school.country_code,
+        level=programme.study_level,
+        institution_id=programme.school_id,
         pool=scholarship_pool,
     )
     intake = next_intake(programme)
@@ -523,9 +534,9 @@ def search(
     include_not_admissible: bool = False,
     sort: str = "cost_after_scholarships",
 ) -> dict:
-    programmes = programme_queryset().filter(institution__country=country)
+    programmes = programme_queryset().filter(school__country__iso_code=country)
     if level:
-        programmes = programmes.filter(level=level)
+        programmes = programmes.filter(study_level=level)
     if language:
         programmes = programmes.filter(language=language)
     if query:
@@ -533,7 +544,7 @@ def search(
     if subject:
         programmes = programmes.filter(subject__icontains=subject)
     if city:
-        programmes = programmes.filter(institution__city__icontains=city)
+        programmes = programmes.filter(school__city__icontains=city)
     if post_study_work is not None:
         programmes = programmes.filter(post_study_work=post_study_work)
     applicant = applicant_for(candidate)

@@ -4,10 +4,11 @@ from decimal import Decimal
 
 import pytest
 from rest_framework.test import APIClient
+from study_factories import make_programme, make_school
 
 from apps.candidates import services as candidate_services
 from apps.catalogue import handoff
-from apps.catalogue.models import AgencyHandoff, Institution, Programme
+from apps.catalogue.models import AgencyHandoff
 from apps.notifications.models import Notification
 from apps.sources.models import Source
 
@@ -19,16 +20,9 @@ BASE = "/api/ai/v1"
 @pytest.fixture
 def programme(db):
     source = Source.objects.create(name="Official data", url="https://data.example.gov/", country="GB")
-    institution = Institution.objects.create(
-        name="Example University",
-        normalized_name="example university",
-        country="GB",
-        city="London",
-        source=source,
-    )
-    return Programme.objects.create(
-        institution=institution,
-        name="MSc Data Science",
+    return make_programme(
+        make_school("Example University", "GB", city="London"),
+        "MSc Data Science",
         level="master",
         subject="Data Science",
         duration_months=12,

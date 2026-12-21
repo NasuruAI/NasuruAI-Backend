@@ -167,8 +167,8 @@ def create_card(candidate, *, job=None, programme=None, intake=None) -> tuple[Ap
                 "programme": programme,
                 "intake": intake,
                 "title": programme.name,
-                "organisation": programme.institution.name,
-                "country": programme.institution.country,
+                "organisation": programme.school.name,
+                "country": programme.school.country_code,
             }
         app = Application.objects.create(candidate=candidate, **fields)
         Event.objects.create(application=app, to_state=State.SAVED, version=1, actor=Event.Actor.CANDIDATE)

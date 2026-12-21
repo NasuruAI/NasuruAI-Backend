@@ -60,6 +60,8 @@ class School(BaseModel, ArchivableModel):
         COLLEGE = "college", "College"
         LANGUAGE_SCHOOL = "language_school", "Language school"
         PATHWAY = "pathway", "Pathway / foundation provider"
+        APPLIED = "applied_sciences", "University of applied sciences"
+        TRAINING = "training", "Vocational training provider"
         OTHER = "other", "Other"
 
     name = models.CharField(max_length=200)
@@ -70,6 +72,15 @@ class School(BaseModel, ArchivableModel):
     )
     city = models.CharField(max_length=100, blank=True)
     website = models.URLField(blank=True)
+
+    # What study search shows a candidate about the institution (Nasuru AI).
+    is_public = models.BooleanField(null=True, blank=True)
+    licensed_student_sponsor = models.BooleanField(
+        null=True, blank=True, help_text="UK: on the register of licensed student sponsors."
+    )
+    dli_number = models.CharField(
+        max_length=20, blank=True, help_text="Canada: Designated Learning Institution number."
+    )
     logo = models.ImageField(upload_to=school_logo_path, null=True, blank=True)
     description = models.TextField(blank=True)
 
@@ -105,6 +116,10 @@ class School(BaseModel, ArchivableModel):
         super().save(*args, **kwargs)
 
     @property
+    def country_code(self) -> str:
+        return self.country.iso_code if self.country is not None else ""
+
+    @property
     def current_requirement_set(self) -> "SchoolRequirementSet | None":
         return (
             self.requirement_sets.filter(status=SchoolRequirementSet.Status.PUBLISHED)
@@ -115,11 +130,19 @@ class School(BaseModel, ArchivableModel):
 
 class Programme(BaseModel, ArchivableModel):
     """
-    A specific course of study.
+    A specific course of study: the one programmes table, shared by the agency
+    and Nasuru AI's study search.
 
     Requirements often differ per programme (an MBA wants work experience that a
     BSc does not), so a requirement set may attach to a programme rather than
     the whole school.
+
+    Study search reads the ``study_*`` fields below. ``study_level`` is blank for
+    anything that isn't a study-abroad programme (a secondary school, a language
+    course), and those never show in search. It, ``language`` and a missing
+    ``duration_months`` are filled in from the agency's own fields on save
+    (:mod:`apps.schools.study`); entry requirements and intakes hang off the
+    programme from ``apps.catalogue``.
     """
 
     class Level(models.TextChoices):
@@ -127,8 +150,22 @@ class Programme(BaseModel, ArchivableModel):
         UNDERGRADUATE = "undergraduate", "Undergraduate"
         POSTGRADUATE = "postgraduate", "Postgraduate"
         DOCTORATE = "doctorate", "Doctorate"
+        VOCATIONAL = "vocational", "Vocational training"
         SECONDARY = "secondary", "Secondary school"
         LANGUAGE = "language", "Language course"
+
+    class StudyLevel(models.TextChoices):
+        FOUNDATION = "foundation", "Foundation"
+        VOCATIONAL = "vocational", "Vocational training (Ausbildung)"
+        DIPLOMA = "diploma", "Diploma or certificate"
+        BACHELOR = "bachelor", "Bachelor's"
+        MASTER = "master", "Master's"
+        DOCTORATE = "doctorate", "Doctorate"
+
+    class Period(models.TextChoices):
+        YEAR = "year", "Per year"
+        SEMESTER = "semester", "Per semester"
+        TOTAL = "total", "Whole programme"
 
     school = models.ForeignKey(School, on_delete=models.CASCADE, related_name="programmes")
     name = models.CharField(max_length=200)
@@ -144,17 +181,65 @@ class Programme(BaseModel, ArchivableModel):
     attributes = models.JSONField(default=dict, blank=True)
     is_active = models.BooleanField(default=True)
 
+    # --- Study search (Nasuru AI) ---
+    study_level = models.CharField(
+        max_length=12,
+        choices=StudyLevel.choices,
+        blank=True,
+        help_text="The level study search files it under. Blank: not shown in study search.",
+    )
+    subject = models.CharField(max_length=200, blank=True, help_text="Field of study, e.g. Computer Science")
+    language = models.CharField(
+        max_length=2, default="en", help_text="Language of instruction (ISO 639-1), from the field above."
+    )
+    tuition_period = models.CharField(max_length=8, choices=Period.choices, default=Period.YEAR)
+    url = models.URLField(max_length=1000, blank=True)
+    post_study_work = models.BooleanField(
+        null=True, blank=True, help_text="Leads to a post-study work permit."
+    )
+    pgwp_eligible = models.BooleanField(null=True, blank=True, help_text="Canada: PGWP-eligible programme.")
+    shortage_subject = models.BooleanField(default=False, help_text="On the destination's shortage list.")
+    recommended = models.BooleanField(
+        default=False, help_text="A curated 'go for this one' pick (e.g. the nursing Ausbildung)."
+    )
+    training_pay = models.CharField(
+        max_length=80,
+        blank=True,
+        help_text='Monthly training salary for a paid route, e.g. "€1,340–1,500/month". Blank for study.',
+    )
+    source = models.ForeignKey(
+        "sources.Source",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+        help_text="Where the study details came from. Blank: entered by the agency.",
+    )
+    verified_at = models.DateTimeField(null=True, blank=True)
+    recheck_after = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         ordering = ("school__name", "name")
         constraints = [models.UniqueConstraint(fields=["school", "slug"], name="uniq_programme_per_school")]
+        indexes = [models.Index(fields=["study_level", "is_active"], name="schools_programme_study")]
 
     def __str__(self) -> str:
         return f"{self.school.name} — {self.name}"
 
     def save(self, *args, **kwargs):
+        from . import study
+
         if not self.slug:
             self.slug = slugify(self.name)[:200]
+        changed = study.fill(self)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and changed:
+            kwargs["update_fields"] = {*update_fields, *changed}
         super().save(*args, **kwargs)
+
+    @property
+    def is_stale(self) -> bool:
+        return self.recheck_after is not None and self.recheck_after < timezone.now()
 
 
 class SchoolRequirementSet(BaseModel):

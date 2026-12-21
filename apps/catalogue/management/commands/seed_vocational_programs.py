@@ -7,6 +7,9 @@ which pays the most and is in acute shortage. We seed a curated set: nursing
 German-level gate (nursing needs B2; the rest B1, B2 recommended), a next intake
 and its typical monthly training pay.
 
+They go into the agency's programmes table (one umbrella "provider" school),
+the same table study search reads for every other programme.
+
 Figures (pay, levels) come from a December 2026 reading of Make it in Germany and
 are **seeded stale** (verified in 2000): they show but carry an "awaiting
 re-check" provenance until a researcher verifies them. Idempotent: keyed on the
@@ -21,12 +24,13 @@ from datetime import UTC, date, datetime
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from apps.catalogue.models import Institution, Intake, Programme, Requirement
+from apps.catalogue.models import Intake, Requirement
+from apps.schools.models import Country, Programme, School
 from apps.sources.models import Source
 
 UNVERIFIED = datetime(2000, 1, 1, tzinfo=UTC)
 SOURCE_URL = "https://www.make-it-in-germany.com/en/visa-residence/types/vocational-training"
-L = Programme.Level
+PROVIDER_SLUG = "german-ausbildung-providers-various"  # slugify of its name
 RK = Requirement.Kind
 
 # (name, subject, german_level, pay, months, recommended, intake_start, intake_deadline)
@@ -108,28 +112,29 @@ class Command(BaseCommand):
                 "kind": Source.Kind.OFFICIAL_PAGE,
             },
         )
-        provider, _ = Institution.objects.get_or_create(
-            country="DE",
-            normalized_name="german ausbildung providers",
+        germany = Country.objects.filter(iso_code="DE").first() or Country.objects.create(
+            iso_code="DE", name="Germany"
+        )
+        provider, _ = School.objects.get_or_create(
+            slug=PROVIDER_SLUG,
             defaults={
                 "name": "German Ausbildung providers (various)",
-                "kind": Institution.Kind.TRAINING,
+                "kind": School.Kind.TRAINING,
+                "country": germany,
                 "website": "https://www.make-it-in-germany.com/en/looking-for-foreign-professionals/training",
-                "source": source,
-                "verified_at": UNVERIFIED,
-                "recheck_after": UNVERIFIED,
             },
         )
 
         created = 0
         for name, subject, level, pay, months, recommended, starts_on, deadline in PROGRAMS:
             programme, made = Programme.objects.get_or_create(
-                institution=provider,
+                school=provider,
                 name=name,
                 defaults={
-                    "level": L.VOCATIONAL,
+                    "level": Programme.Level.VOCATIONAL,
+                    "study_level": Programme.StudyLevel.VOCATIONAL,
                     "subject": subject,
-                    "language": "de",
+                    "language_of_instruction": "German",
                     "duration_months": months,
                     "tuition_amount": 0,
                     "tuition_currency": "EUR",

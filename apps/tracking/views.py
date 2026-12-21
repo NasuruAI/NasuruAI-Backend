@@ -9,9 +9,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.candidates import services as candidate_services
-from apps.catalogue.models import Intake, Programme
+from apps.catalogue.models import Intake
 from apps.core.idempotency import idempotent
 from apps.jobs.models import Job
+from apps.schools.models import Programme
 
 from . import ics, inbox, services
 from .models import Application, InboxConnection, State, Suggestion
@@ -75,7 +76,7 @@ class BoardView(APIView):
             get_object_or_404(Job.objects.select_related("employer"), pk=data["job"]) if data["job"] else None
         )
         programme = (
-            get_object_or_404(Programme.objects.select_related("institution"), pk=data["programme"])
+            get_object_or_404(Programme.objects.select_related("school__country"), pk=data["programme"])
             if data["programme"]
             else None
         )

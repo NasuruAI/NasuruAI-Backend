@@ -13,8 +13,11 @@ Columns (header names; extra columns are ignored):
   ``language``, ``tuition_amount``, ``tuition_currency``, ``tuition_period``, ``url``,
   ``post_study_work``, ``pgwp_eligible``
 
-Rows are upserted and marked verified now, against the file's source. One bad
-row doesn't stop the import: it is reported with its line number.
+Both go into the agency's tables (``apps.schools``), which study search reads:
+an institution is matched to an existing school by country and name, so an
+official list (say Canada's DLIs) enriches the schools already there.
+Programmes are marked verified now, against the file's source. One bad row
+doesn't stop the import: it is reported with its line number.
 """
 
 import csv
@@ -22,11 +25,12 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
+from django.utils.text import slugify
 
-from apps.catalogue.models import Institution, Programme
 from apps.jobs.normalize import normalize_name
+from apps.schools.models import Country, Programme, School
 from apps.sources.models import Source
 
 
@@ -72,6 +76,7 @@ class Command(BaseCommand):
         except OSError as exc:
             raise CommandError(f"Can't read {options['file']}: {exc}") from exc
         now = timezone.now()
+        self._schools: dict[str, dict[str, School]] = {}
         handler = self._institution if options["kind"] == "institutions" else self._programme
         done, errors = 0, []
         for line, row in enumerate(rows, start=2):
@@ -79,7 +84,7 @@ class Command(BaseCommand):
                 with transaction.atomic():
                     handler({k.strip(): (v or "").strip() for k, v in row.items() if k}, source, now, options)
                 done += 1
-            except (ValueError, KeyError, Institution.DoesNotExist) as exc:
+            except (ValueError, KeyError, IntegrityError) as exc:
                 errors.append(f"line {line}: {exc}")
         for error in errors[:20]:
             self.stderr.write(error)
@@ -87,50 +92,67 @@ class Command(BaseCommand):
             self.style.SUCCESS(f"{done} {options['kind']} imported; {len(errors)} rows skipped.")
         )
 
+    def _country_schools(self, country: str) -> dict[str, School]:
+        """``{normalized name: School}`` for one country, loaded once."""
+        if country not in self._schools:
+            self._schools[country] = {
+                normalize_name(school.name): school
+                for school in School.objects.filter(country__iso_code=country, archived_at__isnull=True)
+            }
+        return self._schools[country]
+
     @staticmethod
-    def _sourced(source, now):
-        return {
-            "source": source,
-            "verified_at": now,
-            "recheck_after": now + timedelta(days=source.freshness_days),
-        }
+    def _unique_slug(name: str) -> str:
+        base = slugify(name)[:190] or "school"
+        slug, n = base, 1
+        while School.objects.filter(slug=slug).exists():
+            n += 1
+            slug = f"{base}-{n}"
+        return slug
 
     def _institution(self, row, source, now, options):
         name = row["name"]
         if not name:
             raise ValueError("no name")
-        country = options["country"].upper()
-        identifiers = {"ukprn": row["ukprn"]} if row.get("ukprn") else {}
-        Institution.objects.update_or_create(
-            country=country,
-            normalized_name=normalize_name(name),
-            defaults={
-                "name": name,
-                "city": row.get("city", ""),
-                "kind": row.get("kind") or Institution.Kind.UNIVERSITY,
-                "website": row.get("website", ""),
-                "is_public": _bool(row.get("is_public")),
-                "licensed_student_sponsor": _bool(row.get("licensed_student_sponsor")),
-                "dli_number": row.get("dli_number", ""),
-                "identifiers": identifiers,
-                **self._sourced(source, now),
-            },
-        )
+        code = options["country"].upper()
+        key = normalize_name(name)
+        school = self._country_schools(code).get(key)
+        if school is None:
+            country = Country.objects.filter(iso_code=code).first() or Country.objects.create(
+                iso_code=code, name=code
+            )
+            school = School(name=name[:200], slug=self._unique_slug(name), country=country)
+            self._country_schools(code)[key] = school
+        kind = row.get("kind") or ""
+        if kind in School.Kind.values:
+            school.kind = kind
+        school.city = row.get("city") or school.city
+        school.website = row.get("website") or school.website
+        for field in ("is_public", "licensed_student_sponsor"):
+            value = _bool(row.get(field))
+            if value is not None:
+                setattr(school, field, value)
+        school.dli_number = row.get("dli_number") or school.dli_number
+        if row.get("ukprn"):
+            school.attributes = {**(school.attributes or {}), "ukprn": row["ukprn"]}
+        school.save()
 
     def _programme(self, row, source, now, options):
-        institution = Institution.objects.get(
-            country=row["country"].upper(), normalized_name=normalize_name(row["institution"])
-        )
+        school = self._country_schools(row["country"].upper()).get(normalize_name(row["institution"]))
+        if school is None:
+            raise ValueError(f"no institution {row['institution']!r} in {row['country']}")
         level = row["level"]
-        if level not in Programme.Level.values:
+        if level not in Programme.StudyLevel.values:
             raise ValueError(f"unknown level {level!r}")
+        language = (row.get("language") or "en")[:2].lower()
         Programme.objects.update_or_create(
-            institution=institution,
-            name=row["name"],
-            level=level,
+            school=school,
+            name=row["name"][:200],
+            study_level=level,
             defaults={
                 "subject": row.get("subject", ""),
-                "language": (row.get("language") or "en")[:2],
+                "language": language,
+                "language_of_instruction": language,
                 "duration_months": int(row["duration_months"]),
                 "tuition_amount": _decimal(row.get("tuition_amount")),
                 "tuition_currency": (row.get("tuition_currency") or "").upper(),
@@ -138,6 +160,8 @@ class Command(BaseCommand):
                 "url": row.get("url", ""),
                 "post_study_work": _bool(row.get("post_study_work")),
                 "pgwp_eligible": _bool(row.get("pgwp_eligible")),
-                **self._sourced(source, now),
+                "source": source,
+                "verified_at": now,
+                "recheck_after": now + timedelta(days=source.freshness_days),
             },
         )
