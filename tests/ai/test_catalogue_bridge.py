@@ -96,6 +96,46 @@ def test_sync_copies_schools_programmes_and_intakes(germany):
     assert (diploma.level, diploma.language) == ("diploma", "de")
 
 
+def test_programme_length_comes_from_applyboard_when_the_agency_field_is_empty(germany):
+    # On prod most Canadian, US and UK rows carry their length only in the
+    # ApplyBoard data, in months; without this they were all skipped.
+    bachelor = AgencyProgramme.objects.create(
+        school=germany["school"],
+        name="BSc Computer Science",
+        slug="bsc-cs",
+        level="undergraduate",
+        duration_months=None,
+        attributes={
+            "applyboard": {
+                **applyboard("bachelors_degree", [])["applyboard"],
+                "max_length": 48,
+                "min_length": 48,
+            }
+        },
+    )
+    result = bridge.sync(["DE"])
+
+    assert result.created == 3
+    assert result.skipped["no duration"] == 1  # B.A. Design has no length anywhere
+    assert Programme.objects.get(external_ref=f"schools:{bachelor.pk}").duration_months == 48
+
+
+@pytest.mark.parametrize(
+    ("field", "applyboard_data", "months"),
+    [
+        (24, {"max_length": 48}, 24),  # the agency's own field wins
+        (None, {"max_length": 48, "min_length": 36}, 48),
+        (None, {"min_length": "36"}, 36),
+        (None, {"max_length": 0, "min_length": 12}, 12),
+        (None, {"max_length": "n/a"}, None),
+        (None, {}, None),
+    ],
+)
+def test_duration_of(field, applyboard_data, months):
+    programme = AgencyProgramme(duration_months=field, attributes={"applyboard": applyboard_data})
+    assert bridge.duration_of(programme) == months
+
+
 def test_sync_is_idempotent_moves_deadlines_and_deactivates(germany, django_capture_on_commit_callbacks):
     bridge.sync(["DE"])
     intake = Intake.objects.get(programme__external_ref=f"schools:{germany['master'].pk}")
