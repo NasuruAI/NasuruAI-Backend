@@ -75,7 +75,8 @@ def _clean(field: dict, value):
 
 def clean_answers(spec, data: dict) -> dict:
     """Answers to the spec's questions, checked and typed; raises a
-    ``ValidationError`` keyed by question. Unknown keys are dropped."""
+    ``ValidationError`` keyed by question (top level, so clients map each
+    message to its field). Unknown keys are dropped."""
     errors: dict[str, list[str]] = {}
     cleaned: dict = {}
     for field in questions(spec):
@@ -89,5 +90,5 @@ def clean_answers(spec, data: dict) -> dict:
         except ValueError as exc:
             errors[field["key"]] = [str(exc)]
     if errors:
-        raise ValidationError({"data": errors})
+        raise ValidationError(errors)
     return cleaned
