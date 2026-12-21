@@ -7,12 +7,13 @@ import pytest
 from django.utils import timezone
 from jobs_support import make_feed, make_posting, settle
 from rest_framework.test import APIClient
+from study_factories import make_programme, make_school
 
 from apps.accounts.models import StudentProfile
 from apps.answerpacks import services as pack_services
 from apps.answerpacks.models import AnswerPack
 from apps.candidates import services as candidate_services
-from apps.catalogue.models import Institution, Intake, Programme
+from apps.catalogue.models import Intake
 from apps.jobs import services as job_services
 from apps.jobs.models import Job
 from apps.notify.models import Delivery
@@ -41,11 +42,8 @@ def job():
 @pytest.fixture
 def intake(db):
     source = Source.objects.create(name="Uni", url="https://uni.example/")
-    uni = Institution.objects.create(
-        name="Example University", normalized_name="example university", country="GB", source=source
-    )
-    programme = Programme.objects.create(
-        institution=uni, name="MSc Data Science", level="master", duration_months=12, source=source
+    programme = make_programme(
+        make_school("Example University", "GB"), "MSc Data Science", duration_months=12, source=source
     )
     today = timezone.localdate()
     return Intake.objects.create(

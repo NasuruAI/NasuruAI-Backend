@@ -1,6 +1,8 @@
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
 
+from apps.catalogue.admin import IntakeInline, RequirementInline
+
 from .models import (
     Country,
     Programme,
@@ -49,10 +51,12 @@ class SchoolAdmin(admin.ModelAdmin):
 
 @admin.register(Programme)
 class ProgrammeAdmin(admin.ModelAdmin):
-    list_display = ("name", "school", "level", "application_deadline", "is_active")
-    list_filter = ("level", "school__country", "is_active")
-    search_fields = ("name", "school__name")
+    list_display = ("name", "school", "level", "study_level", "application_deadline", "is_active")
+    list_filter = ("level", "study_level", "school__country", "is_active", "recommended")
+    search_fields = ("name", "subject", "school__name")
     autocomplete_fields = ("school",)
+    raw_id_fields = ("source",)
+    inlines = (RequirementInline, IntakeInline)
 
 
 class RequirementItemInline(admin.TabularInline):

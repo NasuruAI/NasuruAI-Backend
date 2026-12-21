@@ -3,39 +3,12 @@
 from django.db import transaction
 from rest_framework import serializers
 
-from .models import AgencyHandoff, Institution, Intake, Programme, Requirement, Scholarship
+from apps.schools.models import Programme
+
+from .models import AgencyHandoff, Intake, Requirement, Scholarship
 from .signals import deadline_changed
 
 _SOURCED = ("source", "verified_at", "recheck_after")
-
-
-class CatalogueInstitutionSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Institution
-        fields: tuple[str, ...] = (
-            "id",
-            "name",
-            "country",
-            "city",
-            "kind",
-            "is_public",
-            "website",
-            "licensed_student_sponsor",
-            "dli_number",
-            "identifiers",
-            *_SOURCED,
-        )
-        read_only_fields = ("verified_at", "recheck_after")
-
-    def validate_country(self, value):
-        return value.upper()
-
-    def validate(self, attrs):
-        from apps.jobs.normalize import normalize_name
-
-        name = attrs.get("name") or getattr(self.instance, "name", "")
-        attrs["normalized_name"] = normalize_name(name)
-        return attrs
 
 
 class CatalogueRequirementSerializer(serializers.ModelSerializer):
@@ -86,16 +59,22 @@ class CatalogueIntakeSerializer(serializers.ModelSerializer):
 
 
 class CatalogueProgrammeSerializer(serializers.ModelSerializer):
-    requirements = CatalogueRequirementSerializer(many=True, read_only=True)
-    intakes = CatalogueIntakeSerializer(many=True, read_only=True)
+    """A researcher's view of one of the agency's programmes: what study search
+    shows. The programme itself (name, school, tuition) is the agency's to edit."""
+
+    school = serializers.CharField(source="school.name", read_only=True)
+    country = serializers.CharField(source="school.country_code", read_only=True)
+    requirements = CatalogueRequirementSerializer(source="entry_requirements", many=True, read_only=True)
+    intakes = CatalogueIntakeSerializer(source="study_intakes", many=True, read_only=True)
 
     class Meta:
         model = Programme
         fields: tuple[str, ...] = (
             "id",
-            "institution",
+            "school",
+            "country",
             "name",
-            "level",
+            "study_level",
             "subject",
             "language",
             "duration_months",
@@ -113,7 +92,16 @@ class CatalogueProgrammeSerializer(serializers.ModelSerializer):
             "intakes",
             *_SOURCED,
         )
-        read_only_fields = ("verified_at", "recheck_after")
+        read_only_fields = (
+            "name",
+            "language",
+            "duration_months",
+            "tuition_amount",
+            "tuition_currency",
+            "is_active",
+            "verified_at",
+            "recheck_after",
+        )
 
 
 class CatalogueScholarshipSerializer(serializers.ModelSerializer):
@@ -290,7 +278,7 @@ class AdmissibilityCheckSerializer(serializers.Serializer):
 class ProgrammeResultSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
-    level = serializers.ChoiceField(choices=Programme.Level.choices)
+    level = serializers.ChoiceField(choices=Programme.StudyLevel.choices)
     subject = serializers.CharField(allow_blank=True)
     language = serializers.CharField()
     duration_months = serializers.IntegerField()
@@ -345,16 +333,24 @@ class ProgrammeSearchResponseSerializer(serializers.Serializer):
     your_grade = YourGradeSerializer(allow_null=True)
 
 
+#: Shown as the source of a programme the agency entered by hand.
+AGENCY_SOURCE = "Nasuru Agency"
+
+
 def programme_result(programme: Programme, evaluated: dict, *, detail: bool = False) -> dict:
-    institution = programme.institution
+    school = programme.school
     german = next(
-        (req.value for req in programme.requirements.all() if req.kind == Requirement.Kind.GERMAN_LEVEL),
+        (
+            req.value
+            for req in programme.entry_requirements.all()
+            if req.kind == Requirement.Kind.GERMAN_LEVEL
+        ),
         None,
     )
     data = {
         "id": str(programme.pk),
         "name": programme.name,
-        "level": programme.level,
+        "level": programme.study_level,
         "subject": programme.subject,
         "language": programme.language,
         "duration_months": programme.duration_months,
@@ -363,10 +359,10 @@ def programme_result(programme: Programme, evaluated: dict, *, detail: bool = Fa
         "training_pay": programme.training_pay,
         "german_level": str(german) if german else "",
         "institution": {
-            "id": str(institution.pk),
-            "name": institution.name,
-            "city": institution.city,
-            "country": institution.country,
+            "id": str(school.pk),
+            "name": school.name,
+            "city": school.city,
+            "country": school.country_code,
         },
         "admissibility": evaluated["admissibility"]["status"],
         "cost": evaluated["cost"],
@@ -374,15 +370,15 @@ def programme_result(programme: Programme, evaluated: dict, *, detail: bool = Fa
         "next_intake": evaluated["next_intake"],
         "scholarships": evaluated["scholarships"],
         "source": {
-            "name": programme.source.name,
-            "url": programme.source.url,
-            "verified_at": programme.verified_at.isoformat(),
+            "name": programme.source.name if programme.source else AGENCY_SOURCE,
+            "url": programme.source.url if programme.source else "",
+            "verified_at": (programme.verified_at or programme.updated_at).isoformat(),
             "stale": programme.is_stale,
         },
     }
     if detail:
         data["admissibility_checks"] = evaluated["admissibility"]["checks"]
-        data["intakes"] = CatalogueIntakeSerializer(programme.intakes.all(), many=True).data
+        data["intakes"] = CatalogueIntakeSerializer(programme.study_intakes.all(), many=True).data
     return data
 
 
@@ -408,7 +404,7 @@ class HandoffRequestSerializer(serializers.Serializer):
 
 
 class HandoffProgrammeSerializer(serializers.ModelSerializer):
-    institution = serializers.CharField(source="institution.name", read_only=True)
+    institution = serializers.CharField(source="school.name", read_only=True)
 
     class Meta:
         model = Programme

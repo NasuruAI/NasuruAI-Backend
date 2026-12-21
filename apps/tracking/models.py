@@ -60,7 +60,7 @@ class Application(BaseModel):
     kind = models.CharField(max_length=10, choices=Kind.choices)
     job = models.ForeignKey("jobs.Job", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     programme = models.ForeignKey(
-        "catalogue.Programme", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+        "schools.Programme", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     intake = models.ForeignKey(
         "catalogue.Intake", null=True, blank=True, on_delete=models.SET_NULL, related_name="applications"

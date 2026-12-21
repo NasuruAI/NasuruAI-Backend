@@ -417,7 +417,7 @@ SPECTACULAR_SETTINGS = {
         "HandoffStatusEnum": "apps.catalogue.models.AgencyHandoff.Status",
         "InboxConnectionStatusEnum": "apps.tracking.models.InboxConnection.Status",
         "RequirementKindEnum": "apps.catalogue.models.Requirement.Kind",
-        "StudyProgrammeLevelEnum": "apps.catalogue.models.Programme.Level",
+        "StudyProgrammeLevelEnum": "apps.schools.models.Programme.StudyLevel",
         # Admissibility checks and scholarship eligibility checks share one
         # pass/fail/unknown outcome vocabulary.
         "CheckOutcomeEnum": ["pass", "fail", "unknown"],

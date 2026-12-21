@@ -1,9 +1,12 @@
-"""The education catalogue (build plan, Module 4): institutions, programmes,
-their entry requirements, intakes and deadlines, and scholarships.
+"""Study search data (build plan, Module 4): entry requirements, intakes and
+deadlines, and scholarships.
+
+The programmes and institutions themselves are the agency's
+(``apps.schools.Programme`` and ``School``): one table, shared with the agency,
+so nothing is copied. What only study search needs hangs off them here.
 
 Every row a candidate sees carries its source and verified date
-(``SourcedModel``, M4-1). Rows come from official open data first (imported by
-command) and are maintained by researchers; nothing here is invented.
+(``SourcedModel``, M4-1); nothing here is invented.
 """
 
 from django.conf import settings
@@ -12,100 +15,6 @@ from django.db.models import Q
 
 from apps.core.models import BaseModel
 from apps.sources.models import SourcedModel
-
-
-class Institution(SourcedModel, BaseModel):
-    class Kind(models.TextChoices):
-        UNIVERSITY = "university", "University"
-        APPLIED = "applied_sciences", "University of applied sciences"
-        COLLEGE = "college", "College"
-        TRAINING = "training", "Vocational training provider"
-        OTHER = "other", "Other"
-
-    name = models.CharField(max_length=300)
-    normalized_name = models.CharField(max_length=300)
-    country = models.CharField(max_length=2, db_index=True)
-    city = models.CharField(max_length=120, blank=True)
-    kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.UNIVERSITY)
-    is_public = models.BooleanField(null=True, blank=True)
-    website = models.URLField(max_length=500, blank=True)
-    licensed_student_sponsor = models.BooleanField(
-        null=True, blank=True, help_text="UK: on the register of licensed student sponsors."
-    )
-    dli_number = models.CharField(
-        max_length=20, blank=True, help_text="Canada: Designated Learning Institution number."
-    )
-    identifiers = models.JSONField(
-        default=dict, blank=True, help_text='e.g. {"ukprn": "10007774", "ipeds": "166027"}'
-    )
-
-    class Meta:
-        ordering = ("country", "name")
-        constraints = [
-            models.UniqueConstraint(fields=["country", "normalized_name"], name="one_institution_per_name")
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.name} ({self.country})"
-
-
-class Programme(SourcedModel, BaseModel):
-    class Level(models.TextChoices):
-        FOUNDATION = "foundation", "Foundation"
-        VOCATIONAL = "vocational", "Vocational training (Ausbildung)"
-        DIPLOMA = "diploma", "Diploma or certificate"
-        BACHELOR = "bachelor", "Bachelor's"
-        MASTER = "master", "Master's"
-        DOCTORATE = "doctorate", "Doctorate"
-
-    class Period(models.TextChoices):
-        YEAR = "year", "Per year"
-        SEMESTER = "semester", "Per semester"
-        TOTAL = "total", "Whole programme"
-
-    institution = models.ForeignKey(Institution, on_delete=models.CASCADE, related_name="programmes")
-    name = models.CharField(max_length=300)
-    level = models.CharField(max_length=12, choices=Level.choices)
-    subject = models.CharField(max_length=200, blank=True, help_text="Field of study, e.g. Computer Science")
-    language = models.CharField(max_length=2, default="en", help_text="Language of instruction (ISO 639-1).")
-    duration_months = models.PositiveSmallIntegerField()
-    tuition_amount = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        null=True,
-        blank=True,
-        help_text="For international students. 0 for tuition-free.",
-    )
-    tuition_currency = models.CharField(max_length=3, blank=True)
-    tuition_period = models.CharField(max_length=8, choices=Period.choices, default=Period.YEAR)
-    url = models.URLField(max_length=1000, blank=True)
-    post_study_work = models.BooleanField(
-        null=True, blank=True, help_text="Leads to a post-study work permit."
-    )
-    pgwp_eligible = models.BooleanField(null=True, blank=True, help_text="Canada: PGWP-eligible programme.")
-    shortage_subject = models.BooleanField(default=False, help_text="On the destination's shortage list.")
-    recommended = models.BooleanField(
-        default=False, help_text="A curated 'go for this one' pick (e.g. the nursing Ausbildung)."
-    )
-    training_pay = models.CharField(
-        max_length=80,
-        blank=True,
-        help_text='Monthly training salary for a paid route, e.g. "€1,340–1,500/month". Blank for study.',
-    )
-    is_active = models.BooleanField(default=True)
-    external_ref = models.CharField(
-        max_length=80,
-        blank=True,
-        db_index=True,
-        help_text='Where a synced row came from, e.g. "schools:<uuid>". Blank for rows entered here.',
-    )
-
-    class Meta:
-        ordering = ("institution", "name")
-        indexes = [models.Index(fields=["level", "is_active"])]
-
-    def __str__(self) -> str:
-        return f"{self.name}, {self.institution.name}"
 
 
 class Requirement(BaseModel):
@@ -121,7 +30,9 @@ class Requirement(BaseModel):
         WORK_EXPERIENCE = "work_experience", "Work experience (months)"
         OTHER = "other", "Other (checked by the university)"
 
-    programme = models.ForeignKey(Programme, on_delete=models.CASCADE, related_name="requirements")
+    programme = models.ForeignKey(
+        "schools.Programme", on_delete=models.CASCADE, related_name="entry_requirements"
+    )
     kind = models.CharField(max_length=16, choices=Kind.choices)
     value = models.JSONField(
         help_text='e.g. "2:1", 2.5, {"IELTS": 6.5, "TOEFL": 90}, "B2", ["computer science"], 24'
@@ -133,7 +44,7 @@ class Requirement(BaseModel):
 
 
 class Intake(BaseModel):
-    programme = models.ForeignKey(Programme, on_delete=models.CASCADE, related_name="intakes")
+    programme = models.ForeignKey("schools.Programme", on_delete=models.CASCADE, related_name="study_intakes")
     starts_on = models.DateField()
     applications_open = models.DateField(null=True, blank=True)
     deadline = models.DateField(null=True, blank=True, help_text="For international applicants.")
@@ -165,7 +76,7 @@ class Scholarship(SourcedModel, BaseModel):
     )
     excluded_nationalities = models.JSONField(default=list, blank=True)
     institution = models.ForeignKey(
-        Institution,
+        "schools.School",
         null=True,
         blank=True,
         on_delete=models.CASCADE,
@@ -222,7 +133,7 @@ class AgencyHandoff(BaseModel):
     OPEN = (Status.REQUESTED, Status.IN_PROGRESS)
 
     candidate = models.ForeignKey("candidates.Candidate", on_delete=models.CASCADE, related_name="handoffs")
-    programmes = models.ManyToManyField(Programme, blank=True, related_name="+")
+    programmes = models.ManyToManyField("schools.Programme", blank=True, related_name="+")
     message = models.TextField(blank=True, max_length=2000)
     disclosure_version = models.CharField(max_length=20)
     consented_at = models.DateTimeField()

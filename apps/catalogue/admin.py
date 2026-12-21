@@ -1,13 +1,9 @@
 from django.contrib import admin
 
-from .models import Institution, Intake, Programme, Requirement, Scholarship
+from .models import Intake, Requirement, Scholarship
 
-
-@admin.register(Institution)
-class InstitutionAdmin(admin.ModelAdmin):
-    list_display = ("name", "country", "city", "kind", "licensed_student_sponsor", "dli_number")
-    list_filter = ("country", "kind")
-    search_fields = ("name",)
+# Programmes and institutions are the agency's (``apps.schools``); their entry
+# requirements and intakes are edited inline on its programme admin.
 
 
 class RequirementInline(admin.TabularInline):
@@ -18,23 +14,6 @@ class RequirementInline(admin.TabularInline):
 class IntakeInline(admin.TabularInline):
     model = Intake
     extra = 0
-
-
-@admin.register(Programme)
-class ProgrammeAdmin(admin.ModelAdmin):
-    list_display = (
-        "name",
-        "institution",
-        "level",
-        "language",
-        "tuition_amount",
-        "tuition_currency",
-        "is_active",
-    )
-    list_filter = ("level", "language", "institution__country")
-    search_fields = ("name", "subject", "institution__name")
-    raw_id_fields = ("institution",)
-    inlines = [RequirementInline, IntakeInline]
 
 
 @admin.register(Scholarship)
@@ -51,3 +30,4 @@ class ScholarshipAdmin(admin.ModelAdmin):
     list_editable = ("is_active", "featured")
     list_filter = ("automatic", "is_active", "featured")
     search_fields = ("name", "provider")
+    raw_id_fields = ("institution",)

@@ -287,18 +287,18 @@ class Command(BaseCommand):
                 f"and {len(programmes_seen)} unique programmes."
             )
         )
-        # Study search reads its own catalogue; keep it in step with this import.
+        # Study search reads these same programmes; fill in what it needs (bulk
+        # writes skip save()) and their intake dates.
         from apps.candidates.models import DESTINATIONS as STUDY_DESTINATIONS
-        from apps.catalogue import bridge
+        from apps.catalogue import intakes
 
-        synced = bridge.sync(
+        synced = intakes.sync(
             code.upper()
             for code in dict.fromkeys(c for c, _ in partitions)
             if code.upper() in STUDY_DESTINATIONS
         )
         self.stdout.write(
-            f"Study catalogue: {synced.created} programmes added, {synced.updated} updated, "
-            f"{synced.deactivated} deactivated."
+            f"Study search: {synced['refreshed']} programmes updated, {synced['intakes']} intakes added."
         )
 
         total_partitions = len(DESTINATIONS) * len(PROGRAM_LEVELS)

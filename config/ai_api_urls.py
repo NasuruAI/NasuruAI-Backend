@@ -42,7 +42,6 @@ staff_router.register(
 staff_router.register("employers", job_views.StaffEmployerViewSet, basename="staff-employer")
 staff_router.register("jobs", job_views.StaffJobViewSet, basename="staff-job")
 staff_router.register("scam-reports", job_views.StaffScamReportViewSet, basename="staff-scam-report")
-staff_router.register("institutions", catalogue_views.StaffInstitutionViewSet, basename="staff-institution")
 staff_router.register("programmes", catalogue_views.StaffProgrammeViewSet, basename="staff-programme")
 staff_router.register(
     "programme-requirements", catalogue_views.StaffRequirementViewSet, basename="staff-requirement"
