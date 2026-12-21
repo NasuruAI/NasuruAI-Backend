@@ -141,6 +141,9 @@ class ChecklistSummarySerializer(serializers.ModelSerializer):
 
 class ApplicationSerializer(serializers.ModelSerializer):
     school_name = serializers.CharField(source="school.name", read_only=True)
+    school_city = serializers.CharField(source="school.city", read_only=True)
+    school_country = serializers.CharField(source="school.country.name", read_only=True, default=None)
+    school_logo_url = serializers.SerializerMethodField()
     programme_name = serializers.CharField(source="programme.name", read_only=True, default=None)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     checklist = ChecklistSummarySerializer(read_only=True)
@@ -152,6 +155,9 @@ class ApplicationSerializer(serializers.ModelSerializer):
             "student",
             "school",
             "school_name",
+            "school_city",
+            "school_country",
+            "school_logo_url",
             "programme",
             "programme_name",
             "intake",
@@ -175,6 +181,19 @@ class ApplicationSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         )
+
+    def validate(self, attrs):
+        school = attrs.get("school") or getattr(self.instance, "school", None)
+        programme = attrs.get("programme")
+        if programme is not None and school is not None and programme.school_id != school.pk:
+            raise serializers.ValidationError({"programme": ["That programme isn't offered by this school."]})
+        return attrs
+
+    def get_school_logo_url(self, obj) -> str | None:
+        """The school's logo: an uploaded one, else ApplyBoard's."""
+        if obj.school.logo:
+            return obj.school.logo.url
+        return ((obj.school.attributes or {}).get("applyboard") or {}).get("logo_url") or None
 
 
 class StaffApplicationSerializer(ApplicationSerializer):

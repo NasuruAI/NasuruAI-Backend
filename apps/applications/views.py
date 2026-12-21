@@ -41,7 +41,7 @@ class ApplicationViewSet(ModelViewSet):
     """A student's applications. Checklist generation happens on create."""
 
     permission_classes = [IsAuthenticated]
-    filterset_fields = ["status", "school", "intake"]
+    filterset_fields = ["status", "school", "programme", "intake"]
     ordering_fields = ["created_at", "target_submission_date"]
 
     def get_serializer_class(self):
@@ -49,7 +49,7 @@ class ApplicationViewSet(ModelViewSet):
 
     def get_queryset(self):
         qs = (
-            Application.objects.select_related("school", "programme", "student__user", "checklist")
+            Application.objects.select_related("school__country", "programme", "student__user", "checklist")
             .filter(archived_at__isnull=True)
             .order_by("-created_at")
         )
@@ -82,6 +82,15 @@ class ApplicationViewSet(ModelViewSet):
                 raise DRFValidationError({"student": ["Name the student this application belongs to."]})
         else:
             student = authenticated_user(self.request).student_profile
+            programme = serializer.validated_data.get("programme")
+            if programme is not None and (
+                Application.objects.filter(student=student, programme=programme, archived_at__isnull=True)
+                .exclude(status__in=Application.CLOSED_STATUSES)
+                .exists()
+            ):
+                raise DRFValidationError(
+                    {"programme": ["You already have an application for this programme."]}
+                )
 
         application = serializer.save(student=student)
         try:
