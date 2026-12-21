@@ -287,6 +287,20 @@ class Command(BaseCommand):
                 f"and {len(programmes_seen)} unique programmes."
             )
         )
+        # Study search reads its own catalogue; keep it in step with this import.
+        from apps.candidates.models import DESTINATIONS as STUDY_DESTINATIONS
+        from apps.catalogue import bridge
+
+        synced = bridge.sync(
+            code.upper()
+            for code in dict.fromkeys(c for c, _ in partitions)
+            if code.upper() in STUDY_DESTINATIONS
+        )
+        self.stdout.write(
+            f"Study catalogue: {synced.created} programmes added, {synced.updated} updated, "
+            f"{synced.deactivated} deactivated."
+        )
+
         total_partitions = len(DESTINATIONS) * len(PROGRAM_LEVELS)
         if len(counts) != total_partitions:
             self.stderr.write(

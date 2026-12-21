@@ -7,6 +7,9 @@ page can then say "₦1.5m at ₦1,378/$ (card rate, 3 Aug 2026)" and mean it.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -49,7 +52,37 @@ class Converted:
         }
 
 
+#: Rates looked up inside :func:`cached_rates`, so scoring hundreds of
+#: programmes reads each rate once. ``None`` records a missing rate.
+_rates: ContextVar[dict[tuple, FxRate | None] | None] = ContextVar("fx_rates", default=None)
+
+
+@contextmanager
+def cached_rates() -> Iterator[None]:
+    token = _rates.set({})
+    try:
+        yield
+    finally:
+        _rates.reset(token)
+
+
 def latest_rate(base: str, quote: str = "NGN", kind: str | None = None) -> FxRate:
+    cache = _rates.get()
+    if cache is None:
+        return _latest_rate(base, quote, kind)
+    key = (base.upper(), quote.upper(), kind)
+    if key not in cache:
+        try:
+            cache[key] = _latest_rate(base, quote, kind)
+        except NoRate:
+            cache[key] = None
+    rate = cache[key]
+    if rate is None:
+        raise NoRate(f"No rate recorded for {base.upper()}/{quote.upper()}.")
+    return rate
+
+
+def _latest_rate(base: str, quote: str = "NGN", kind: str | None = None) -> FxRate:
     base, quote = base.upper(), quote.upper()
     kinds = (kind,) if kind else KIND_PREFERENCE
     for candidate in kinds:

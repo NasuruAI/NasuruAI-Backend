@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 
-from django.db.models import Prefetch, Q
+from django.db.models import F, Prefetch, Q
 from django.utils import timezone
 
 from apps.candidates import services as candidate_services
@@ -193,6 +193,17 @@ def admissibility(programme: Programme, applicant: Applicant) -> dict:
         )
         if requirement.kind != Requirement.Kind.OTHER:
             statuses.append(outcome)
+    if not statuses:
+        # Nothing we can check it against: say so rather than call it a match.
+        checks.append(
+            {
+                "kind": "other",
+                "requirement": "Entry requirements",
+                "outcome": "unknown",
+                "detail": "We don't have this programme's entry requirements yet. Check them with the institution.",
+            }
+        )
+        statuses.append("unknown")
     status = "not_admissible" if "fail" in statuses else "maybe" if "unknown" in statuses else "admissible"
     return {"status": status, "checks": checks}
 
@@ -330,16 +341,26 @@ def cost(programme: Programme, route_costs: list[RouteCost], scholarships: list[
 # ---------------------------------------------------------------------------
 
 
-def eligible_scholarships(
-    applicant: Applicant, *, country: str | None = None, level: str | None = None, institution_id=None
-) -> list[Scholarship]:
+def open_scholarships() -> list[Scholarship]:
     today = timezone.localdate()
-    scholarships = (
+    return list(
         Scholarship.objects.select_related("source")
         .filter(is_active=True)
         .filter(Q(deadline__isnull=True) | Q(deadline__gte=today))
         .order_by("-featured", "name")
     )
+
+
+def eligible_scholarships(
+    applicant: Applicant,
+    *,
+    country: str | None = None,
+    level: str | None = None,
+    institution_id=None,
+    pool: list[Scholarship] | None = None,
+) -> list[Scholarship]:
+    """``pool`` is :func:`open_scholarships`, loaded once when scoring many programmes."""
+    scholarships = open_scholarships() if pool is None else pool
     found = []
     for scholarship in scholarships:
         if country and country not in scholarship.countries:
@@ -442,12 +463,18 @@ def programme_queryset():
     )
 
 
-def evaluate(programme: Programme, applicant: Applicant, route_costs: list[RouteCost]) -> dict:
+def evaluate(
+    programme: Programme,
+    applicant: Applicant,
+    route_costs: list[RouteCost],
+    scholarship_pool: list[Scholarship] | None = None,
+) -> dict:
     scholarships = eligible_scholarships(
         applicant,
         country=programme.institution.country,
         level=programme.level,
         institution_id=programme.institution_id,
+        pool=scholarship_pool,
     )
     intake = next_intake(programme)
     return {
@@ -468,6 +495,16 @@ def evaluate(programme: Programme, applicant: Applicant, route_costs: list[Route
 def route_costs_for(country: str) -> list[RouteCost]:
     route = study_route(country)
     return list(route.costs.select_related("source")) if route else []
+
+
+def _scoring_order(sort: str) -> tuple:
+    """Which programmes get scored when there are more than ``MAX_SCORED``.
+
+    Sorting by cost, the cheapest tuition goes first, so the top of the list
+    really is the cheapest rather than the cheapest of the first names."""
+    if sort in ("cost_after_scholarships", "cost"):
+        return (F("tuition_amount").asc(nulls_last=True), "name")
+    return ("name",)
 
 
 def search(
@@ -503,22 +540,24 @@ def search(
     costs = route_costs_for(country)
     within = timezone.localdate() + timedelta(days=intake_within) if intake_within else None
     results, not_admissible = [], 0
-    for programme in programmes.order_by("name")[:MAX_SCORED]:
-        evaluated = evaluate(programme, applicant, costs)
-        if evaluated["admissibility"]["status"] == "not_admissible":
-            not_admissible += 1
-            if not include_not_admissible:
+    pool = open_scholarships()
+    with fx.cached_rates():
+        for programme in programmes.order_by(*_scoring_order(sort))[:MAX_SCORED]:
+            evaluated = evaluate(programme, applicant, costs, pool)
+            if evaluated["admissibility"]["status"] == "not_admissible":
+                not_admissible += 1
+                if not include_not_admissible:
+                    continue
+            if has_scholarships and not evaluated["scholarships"]:
                 continue
-        if has_scholarships and not evaluated["scholarships"]:
-            continue
-        if tuition_max is not None and Decimal(evaluated["cost"]["spend_ngn"]) > tuition_max:
-            continue
-        if within is not None:
-            intake = evaluated["next_intake"]
-            due = intake and (intake["deadline"] or intake["starts_on"])
-            if not due or date.fromisoformat(due) > within:
+            if tuition_max is not None and Decimal(evaluated["cost"]["spend_ngn"]) > tuition_max:
                 continue
-        results.append((programme, evaluated))
+            if within is not None:
+                intake = evaluated["next_intake"]
+                due = intake and (intake["deadline"] or intake["starts_on"])
+                if not due or date.fromisoformat(due) > within:
+                    continue
+            results.append((programme, evaluated))
 
     def cost_key(field_name):
         return lambda pair: (not pair[1]["cost"]["complete"], Decimal(pair[1]["cost"][field_name]))
