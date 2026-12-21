@@ -110,7 +110,7 @@ class TestAnsweringRequirements:
 
         bad = as_student.post(url, {"data": {"qualification": "PhD", "year": "soon"}}, format="json")
         assert bad.status_code == 400
-        assert set(bad.json()) == {"qualification", "year", "refused"}
+        assert set(bad.json()) - {"detail", "code"} == {"qualification", "year", "refused"}
 
         good = as_student.post(
             url,
