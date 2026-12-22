@@ -184,6 +184,12 @@ class AnswerPackSerializer(AnswerPackSummarySerializer):
 class GeneratedDocumentRequestSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=GeneratedDocument.Kind.choices)
     job = serializers.UUIDField(required=False, allow_null=True, default=None)
+    programme = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="The study programme a statement of purpose is for (required for that kind).",
+    )
     country = serializers.CharField(required=False, allow_blank=True, max_length=2, default="")
     include_personal_details = serializers.BooleanField(
         required=False,
@@ -286,6 +292,8 @@ class GeneratedDocumentSerializer(serializers.ModelSerializer):
     kind_label = serializers.CharField(source="get_kind_display", read_only=True)
     format_title = serializers.SerializerMethodField()
     job_title = serializers.CharField(source="job.title", default=None, read_only=True)
+    programme_name = serializers.CharField(source="programme.name", default=None, read_only=True)
+    school_name = serializers.CharField(source="programme.school.name", default=None, read_only=True)
     pdf_url = serializers.SerializerMethodField()
     docx_url = serializers.SerializerMethodField()
     content = serializers.SerializerMethodField()
@@ -300,6 +308,9 @@ class GeneratedDocumentSerializer(serializers.ModelSerializer):
             "format_title",
             "job",
             "job_title",
+            "programme",
+            "programme_name",
+            "school_name",
             "include_personal_details",
             "in_local_language",
             "profile_version",
@@ -323,7 +334,11 @@ class GeneratedDocumentSerializer(serializers.ModelSerializer):
     @extend_schema_field(
         PolymorphicProxySerializer(
             component_name="GeneratedDocumentContent",
-            serializers={"cv": CvContentSerializer, "cover_letter": CoverLetterContentSerializer},
+            serializers={
+                "cv": CvContentSerializer,
+                "cover_letter": CoverLetterContentSerializer,
+                "statement": CoverLetterContentSerializer,
+            },
             resource_type_field_name="kind",
             allow_null=True,
         )

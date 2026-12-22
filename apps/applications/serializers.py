@@ -286,3 +286,43 @@ class AnswerItemSerializer(serializers.Serializer):
 
     data = serializers.DictField(required=False)  # type: ignore[assignment]  # an API field named 'data'
     note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+
+
+#: Where an existing document comes from: the candidate vault, Nasuru's
+#: writer, or another application.
+DOCUMENT_ORIGINS = [
+    ("vault", "From your profile"),
+    ("generated", "Written by Nasuru"),
+    ("previous", "Sent with another application"),
+]
+
+
+class SourceDocumentSerializer(serializers.Serializer):
+    """A document the student already has that could meet a requirement."""
+
+    origin = serializers.ChoiceField(choices=DOCUMENT_ORIGINS)
+    id = serializers.UUIDField()
+    title = serializers.CharField()
+    detail = serializers.CharField(help_text="Where it came from, e.g. “Uploaded during onboarding”.")
+    status = serializers.ChoiceField(
+        choices=["ready", "queued", "failed"], help_text="Generated documents can still be being written."
+    )
+    country = serializers.CharField(allow_blank=True)
+    created_at = serializers.DateTimeField()
+
+
+class ItemSourcesSerializer(serializers.Serializer):
+    builder = serializers.ChoiceField(
+        choices=["", "cv", "statement"], help_text="What Nasuru can write for this requirement, if anything."
+    )
+    builder_label = serializers.CharField(allow_blank=True)
+    builder_format = serializers.CharField(
+        allow_blank=True, help_text="The convention it's written in, e.g. “German Lebenslauf”."
+    )
+    country = serializers.CharField(allow_blank=True)
+    documents = SourceDocumentSerializer(many=True)
+
+
+class AttachSourceSerializer(serializers.Serializer):
+    origin = serializers.ChoiceField(choices=DOCUMENT_ORIGINS)
+    id = serializers.UUIDField()

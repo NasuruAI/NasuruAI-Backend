@@ -198,6 +198,9 @@ class GeneratedDocument(BaseModel):
     class Kind(models.TextChoices):
         CV = "cv", "CV"
         COVER_LETTER = "cover_letter", "Cover letter"
+        #: A statement of purpose / personal statement / Motivationsschreiben,
+        #: written for one study programme in its country's convention.
+        STATEMENT = "statement", "Statement of purpose"
 
     class Status(models.TextChoices):
         QUEUED = "queued", "Being written"
@@ -212,6 +215,14 @@ class GeneratedDocument(BaseModel):
         "candidates.Candidate", on_delete=models.CASCADE, related_name="generated_documents"
     )
     job = models.ForeignKey("jobs.Job", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    programme = models.ForeignKey(
+        "schools.Programme",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The study programme a statement of purpose is written for.",
+    )
     kind = models.CharField(max_length=14, choices=Kind.choices)
     country = models.CharField(max_length=2, help_text="Whose format: DE Lebenslauf, UK CV, US résumé…")
     include_personal_details = models.BooleanField(
@@ -241,6 +252,7 @@ class GeneratedDocument(BaseModel):
                 fields=[
                     "candidate",
                     "job",
+                    "programme",
                     "kind",
                     "country",
                     "include_personal_details",

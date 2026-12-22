@@ -146,6 +146,7 @@ class DocumentAccess(models.Model):
         DOWNLOAD = "download", "Downloaded"
         EXTRACT = "extract", "Read by the model"
         CHECK = "check", "Checked"
+        SHARE = "share", "Added to an application"
         DELETE = "delete", "Deleted"
 
     candidate = models.ForeignKey(Candidate, on_delete=models.CASCADE, related_name="document_accesses")

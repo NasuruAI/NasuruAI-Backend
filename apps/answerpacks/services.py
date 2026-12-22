@@ -384,8 +384,12 @@ class JobRequired(PackError):
     code = "job_required"
 
 
-def document_key(candidate_id, job_id, country: str, kind: str) -> str:
-    return f"cv:{candidate_id}:{job_id or country}:{kind}"
+class ProgrammeRequired(PackError):
+    code = "programme_required"
+
+
+def document_key(candidate_id, job_id, country: str, kind: str, programme_id=None) -> str:
+    return f"cv:{candidate_id}:{job_id or programme_id or country}:{kind}"
 
 
 def request_document(
@@ -393,6 +397,7 @@ def request_document(
     *,
     kind: str,
     job=None,
+    programme=None,
     country: str = "",
     include_personal_details: bool = False,
     in_local_language: bool = False,
@@ -400,6 +405,17 @@ def request_document(
 ) -> tuple[GeneratedDocument, bool]:
     if kind == GeneratedDocument.Kind.COVER_LETTER and job is None:
         raise JobRequired("A cover letter is written for a particular job.")
+    if kind == GeneratedDocument.Kind.STATEMENT:
+        if programme is None:
+            raise ProgrammeRequired("A statement of purpose is written for a particular programme.")
+        job = None
+        school_country = programme.school.country
+        if not country and school_country is not None:
+            country = school_country.iso_code.upper()
+        if country not in DESTINATIONS:
+            country = "GB"  # the English-language convention most schools accept
+    else:
+        programme = None
     if job is not None:
         country = job.country
     if not country:
@@ -414,6 +430,7 @@ def request_document(
     inputs = {
         "candidate": candidate,
         "job": job,
+        "programme": programme,
         "kind": kind,
         "country": country,
         "include_personal_details": include,
@@ -424,7 +441,9 @@ def request_document(
     existing = live.filter(**inputs).first()
     if existing is not None:
         return existing, False
-    key = document_key(candidate.pk, job.pk if job else None, country, kind)
+    key = document_key(
+        candidate.pk, job.pk if job else None, country, kind, programme.pk if programme else None
+    )
     if not UsageLedger.objects.filter(meter=DOCUMENT_METER, key=key, refunded=False).exists():
         meter = billing.entitlements(candidate)["meters"][DOCUMENT_METER]
         if meter["remaining"] == 0:
@@ -447,11 +466,21 @@ def request_document(
 
 
 def build_content(document_id) -> dict | None:
-    document = GeneratedDocument.objects.select_related("candidate__user", "job__employer").get(
-        pk=document_id
-    )
+    document = GeneratedDocument.objects.select_related(
+        "candidate__user", "job__employer", "programme__school__country"
+    ).get(pk=document_id)
     fmt = documents.format_for(document.country)
     subject = f"candidate:{document.candidate_id}"
+    if document.kind == GeneratedDocument.Kind.STATEMENT:
+        if document.programme is None:
+            return None
+        return documents.statement_content(
+            document.candidate,
+            document.programme,
+            document.country,
+            in_local_language=document.in_local_language,
+            subject=subject,
+        )
     if document.kind == GeneratedDocument.Kind.COVER_LETTER:
         return documents.letter_content(
             document.candidate,
@@ -498,18 +527,22 @@ def _rerender(document: GeneratedDocument) -> None:
     happens once, at generation) and store the PDF and DOCX."""
     fmt = documents.format_for(document.country)
     content = document.content
-    if document.kind == GeneratedDocument.Kind.COVER_LETTER:
-        pdf, pages = render.letter_pdf(content, fmt.paper)
-        docx = render.letter_docx(content, fmt.paper)
-    else:
+    page_limit = fmt.pages
+    if document.kind == GeneratedDocument.Kind.CV:
         pdf, pages = render.cv_pdf(content, fmt.paper)
         docx = render.cv_docx(content, fmt.paper)
-    over = pages > fmt.pages
+    else:
+        # A cover letter and a statement of purpose share the letter layout.
+        pdf, pages = render.letter_pdf(content, fmt.paper)
+        docx = render.letter_docx(content, fmt.paper)
+        if document.kind == GeneratedDocument.Kind.STATEMENT:
+            page_limit = documents.statement_style(document.country).pages
+    over = pages > page_limit
     vault.save(document.pdf, f"{document.pk}.pdf", document.candidate, pdf)
     vault.save(document.docx, f"{document.pk}.docx", document.candidate, docx)
     guidance = (content.get("guidance") or "").strip()
     if over:
-        limit = "one page" if fmt.pages == 1 else f"{fmt.pages} pages"
+        limit = "one page" if page_limit == 1 else f"{page_limit} pages"
         note = f"This runs past the usual {limit}."
         if document.kind == GeneratedDocument.Kind.CV:
             note += " Try excluding a bullet, or tightening one."
@@ -525,9 +558,7 @@ def render_document(document_id, content: dict) -> str:
     renders as written."""
     document = GeneratedDocument.objects.get(pk=document_id)
     fitted = (
-        content
-        if content["kind"] == "cover_letter"
-        else _fit_to_pages(content, documents.format_for(document.country))
+        content if content["kind"] != "cv" else _fit_to_pages(content, documents.format_for(document.country))
     )
     document.content = fitted
     document.status = GeneratedDocument.Status.READY
@@ -543,7 +574,9 @@ def fail_document(document_id, code: str, reason: str, *, refund: bool = False) 
     if refund:
         billing.refund(
             DOCUMENT_METER,
-            document_key(document.candidate_id, document.job_id, document.country, document.kind),
+            document_key(
+                document.candidate_id, document.job_id, document.country, document.kind, document.programme_id
+            ),
         )
     return GeneratedDocument.Status.FAILED
 
@@ -600,7 +633,7 @@ def edit_document_text(candidate, document_id, value: str) -> GeneratedDocument:
     else:
         paragraphs = [p.strip() for p in value.split("\n\n") if p.strip()]
         if not paragraphs:
-            raise DocumentNotEditable("A cover letter needs some text.")
+            raise DocumentNotEditable("This needs some text.")
         content["paragraphs"] = paragraphs
     content["flagged"], content["guidance"] = False, ""
     document.content = content

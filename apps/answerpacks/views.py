@@ -17,6 +17,7 @@ from apps.candidates import vault
 from apps.candidates.models import DESTINATIONS
 from apps.core.idempotency import idempotent
 from apps.jobs import services as job_services
+from apps.schools.models import Programme
 from apps.tracking import services as tracking
 
 from . import documents, extension, page, services
@@ -152,7 +153,9 @@ class RegenerateView(APIView):
 class GeneratedDocumentListView(APIView):
     @extend_schema(responses=GeneratedDocumentSerializer(many=True))
     def get(self, request):
-        docs = GeneratedDocument.objects.filter(candidate=_candidate(request)).select_related("job")[:100]
+        docs = GeneratedDocument.objects.filter(candidate=_candidate(request)).select_related(
+            "job", "programme__school"
+        )[:100]
         return Response(GeneratedDocumentSerializer(docs, many=True).data)
 
     @extend_schema(request=GeneratedDocumentRequestSerializer, responses={202: GeneratedDocumentSerializer})
@@ -164,11 +167,18 @@ class GeneratedDocumentListView(APIView):
         job = None
         if data["job"]:
             job = get_object_or_404(job_services.listing_queryset(include_caution=True), pk=data["job"])
+        programme = None
+        if data["programme"]:
+            programme = get_object_or_404(
+                Programme.objects.select_related("school__country").filter(is_active=True),
+                pk=data["programme"],
+            )
         try:
             document, created = services.request_document(
                 _candidate(request),
                 kind=data["kind"],
                 job=job,
+                programme=programme,
                 country=data["country"],
                 include_personal_details=data["include_personal_details"],
                 in_local_language=data["in_local_language"],
@@ -187,7 +197,9 @@ class GeneratedDocumentListView(APIView):
 class GeneratedDocumentDetailView(APIView):
     def _get(self, request, document_id):
         return get_object_or_404(
-            GeneratedDocument.objects.select_related("job"), pk=document_id, candidate=_candidate(request)
+            GeneratedDocument.objects.select_related("job", "programme__school"),
+            pk=document_id,
+            candidate=_candidate(request),
         )
 
     @extend_schema(responses=GeneratedDocumentSerializer)
@@ -214,7 +226,7 @@ class GeneratedDocumentDownloadView(APIView):
     def get(self, request, document_id):
         candidate = _candidate(request)
         document = get_object_or_404(
-            GeneratedDocument.objects.select_related("job__employer"),
+            GeneratedDocument.objects.select_related("job__employer", "programme__school"),
             pk=document_id,
             candidate=candidate,
             status=GeneratedDocument.Status.READY,
@@ -237,7 +249,12 @@ class GeneratedDocumentDownloadView(APIView):
         # web.md §9: "Firstname-Lastname-CV-Zalando.pdf" — the employer when
         # the document is for one job, else the country whose format it's in.
         name = slug(candidate.user.get_full_name()) or "Nasuru"
-        target = slug(document.job.employer.name) if document.job is not None else document.country
+        if document.job is not None:
+            target = slug(document.job.employer.name)
+        elif document.programme is not None:
+            target = slug(document.programme.school.name)
+        else:
+            target = document.country
         filename = f"{name}-{document.get_kind_display().replace(' ', '-')}-{target}.{kind}"
         response = HttpResponse(content, content_type=content_type)
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
