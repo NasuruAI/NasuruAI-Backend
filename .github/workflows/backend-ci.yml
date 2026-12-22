@@ -91,8 +91,14 @@ jobs:
           # --color never: FORCE_COLOR would put escape codes in the header comment,
           # which pip-audit then fails to parse.
           uv export --color never --no-hashes --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
+          # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): Pillow's ImageMath integer
+          # divide/modulo can crash on INT32_MIN / -1. No fixed release yet
+          # (affects <= 13.0.0). We never call ImageMath: Pillow is only used by
+          # Django's ImageField to open uploaded logos. Drop this ignore and
+          # bump Pillow once a fixed version ships.
           uvx pip-audit==2.10.1 --requirement "$RUNNER_TEMP/requirements.txt" \
-            --disable-pip --no-deps --strict --progress-spinner off
+            --disable-pip --no-deps --strict --progress-spinner off \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln CVE-2026-137940
       - name: Secrets in the git history (gitleaks)
         run: >
           docker run --rm -v "$PWD:/repo"
