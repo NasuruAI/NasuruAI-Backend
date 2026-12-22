@@ -54,11 +54,9 @@ class NotifyWhatsAppView(APIView):
     def put(self, request):
         body = WhatsAppConsentSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        if not whatsapp.state(request.user)["available"]:
-            return Response(
-                {"detail": "WhatsApp updates aren't available yet.", "code": "whatsapp_unavailable"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        # Saved even before WhatsApp is live on our side: the number and the
+        # consent don't depend on the provider, and messages start the moment
+        # it is configured, with nobody having to come back to this screen.
         try:
             whatsapp.connect(request.user, body.validated_data["number"])
         except whatsapp.InvalidNumber as exc:

@@ -95,11 +95,21 @@ def test_numbers_that_cannot_be_messaged_are_refused(typed):
 # --- Settings: the number and consent ------------------------------------------------------------
 
 
-def test_whatsapp_is_not_offered_until_zoho_is_configured(ai_client):
+def test_a_number_can_be_saved_before_whatsapp_is_live_and_is_used_once_it_is(ai_client, ai_user, settings):
     body = ai_client.get(f"{BASE}/preferences/").json()
     assert body["whatsapp"]["available"] is False
-    response = ai_client.put(f"{BASE}/whatsapp/", {"number": "08012345678", "consent": True}, format="json")
-    assert response.status_code == 400 and response.json()["code"] == "whatsapp_unavailable"
+    saved = ai_client.put(f"{BASE}/whatsapp/", {"number": "08012345678", "consent": True}, format="json")
+    assert saved.status_code == 200
+    assert saved.json()["whatsapp"]["opted_in"] is True
+    # Nothing goes to WhatsApp yet, and there's nothing to test.
+    assert "whatsapp" not in notify.channels_for(ai_user, "deadline")
+    assert ai_client.post(f"{BASE}/whatsapp/test/").json()["code"] == "whatsapp_unavailable"
+
+    # Zoho is configured: the saved number starts receiving, with no new step.
+    settings.ZOHO_WHATSAPP_API_KEY = "key"
+    settings.ZOHO_WHATSAPP_FROM = "+15553933381"
+    settings.ZOHO_WHATSAPP_TEMPLATES = {"general": "tpl_general"}
+    assert "whatsapp" in notify.channels_for(ai_user, "deadline")
 
 
 def test_the_general_template_is_required_before_the_channel_is_offered(settings, zoho):
