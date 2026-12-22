@@ -25,7 +25,7 @@ from rest_framework.views import APIView
 
 from apps.core import audit
 
-from . import preferences
+from . import preferences, whatsapp
 from .models import (
     CATEGORY_DESCRIPTIONS,
     Channel,
@@ -39,6 +39,7 @@ from .serializers import (
     InboxSerializer,
     PreferenceUpdateSerializer,
     QuietHoursSerializer,
+    WhatsAppConnectSerializer,
 )
 
 LINK_TOKEN_TTL = timedelta(minutes=15)
@@ -93,13 +94,7 @@ class QuietHoursView(APIView):
 
 
 def _whatsapp_state(user) -> dict:
-    profile = getattr(user, "student_profile", None)
-    config = ChannelConfig.objects.filter(channel=Channel.WHATSAPP).first()
-    return {
-        "available": bool(config and config.is_live),
-        "number": (profile.whatsapp if profile else "") or getattr(user, "phone", ""),
-        "opted_in": bool(getattr(profile, "whatsapp_opted_in_at", None)),
-    }
+    return whatsapp.state(user)
 
 
 class WhatsAppOptInView(APIView):
@@ -108,34 +103,38 @@ class WhatsAppOptInView(APIView):
     WhatsApp Business policy requires an opt-in that the business can evidence
     before the first message. Holding somebody's number is not consent, so this
     is a deliberate action with a timestamp rather than a checkbox default.
+    The body may carry the number to use (``{"number": "+234…"}``); without
+    one, the number already on the account is used.
     """
 
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(request=None, responses={200: OpenApiResponse(description="Opted in.")})
+    @extend_schema(
+        request=WhatsAppConnectSerializer, responses={200: OpenApiResponse(description="Opted in.")}
+    )
     def post(self, request):
-        profile = getattr(request.user, "student_profile", None)
-        if profile is None:
-            return Response({"detail": "No student profile."}, status=status.HTTP_400_BAD_REQUEST)
-        if not (profile.whatsapp or request.user.phone):
+        body = WhatsAppConnectSerializer(data=request.data or {})
+        body.is_valid(raise_exception=True)
+        number = body.validated_data.get("number") or whatsapp.number_for(request.user)
+        if not number:
             return Response(
-                {"detail": "Add a WhatsApp number to your profile first."},
+                {"detail": "Add your WhatsApp number first.", "code": "number_required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        profile.whatsapp_opted_in_at = timezone.now()
-        profile.save(update_fields=["whatsapp_opted_in_at", "updated_at"])
-        audit.record("whatsapp_opt_in", target=request.user, actor=request.user)
-        return Response({"detail": "You'll get updates on WhatsApp."})
+        try:
+            whatsapp.connect(request.user, number)
+        except whatsapp.InvalidNumber as exc:
+            return Response(
+                {"detail": str(exc), "code": "invalid_number"}, status=status.HTTP_400_BAD_REQUEST
+            )
+        return Response(
+            {"detail": "You'll get updates on WhatsApp.", "whatsapp": whatsapp.state(request.user)}
+        )
 
     @extend_schema(responses={200: OpenApiResponse(description="Opted out.")})
     def delete(self, request):
-        profile = getattr(request.user, "student_profile", None)
-        if profile is None:
-            return Response({"detail": "No student profile."}, status=status.HTTP_400_BAD_REQUEST)
-        profile.whatsapp_opted_in_at = None
-        profile.save(update_fields=["whatsapp_opted_in_at", "updated_at"])
-        audit.record("whatsapp_opt_out", target=request.user, actor=request.user)
-        return Response({"detail": "WhatsApp messages are off."})
+        whatsapp.disconnect(request.user)
+        return Response({"detail": "WhatsApp messages are off.", "whatsapp": whatsapp.state(request.user)})
 
 
 # ---------------------------------------------------------------------------

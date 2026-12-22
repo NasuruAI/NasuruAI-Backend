@@ -90,6 +90,8 @@ def schedule_follow_up(app: Application) -> None:
         ),
         action_url=f"/applications/{app.pk}",
         send_at=_at_morning(add_working_days(applied_on, FOLLOW_UP_WORKING_DAYS)),
+        template="follow_up",
+        context={"title": app.title, "organisation": app.organisation},
     )
 
 
@@ -110,6 +112,13 @@ def schedule_deadlines(app: Application) -> int:
             body=f"Applications for {app.title} at {app.organisation} close on {intake.deadline:%d %B %Y}.",
             action_url=f"/applications/{app.pk}",
             send_at=send_at,
+            template="deadline",
+            context={
+                "title": app.title,
+                "organisation": app.organisation,
+                "date": f"{intake.deadline:%d %B %Y}",
+                "days": str(days),
+            },
         )
         scheduled += 1
     return scheduled

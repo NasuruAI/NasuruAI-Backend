@@ -29,6 +29,7 @@ from django.utils import timezone
 
 from apps.notifications import preferences as agency_preferences
 from apps.notifications import providers as agency_providers
+from apps.notifications import whatsapp
 from apps.notifications.models import Channel as AgencyChannel
 from apps.notifications.models import Notification
 from apps.taskq.api import enqueue
@@ -39,13 +40,16 @@ from .models import Category, Channel, Delivery, Device, Preference
 logger = logging.getLogger(__name__)
 
 #: Before a candidate touches anything. In-app is always on: it's the record.
+#: WhatsApp is on for what matters, but only reaches people who added a number
+#: and opted in (``reachable``). Daily job digests and task updates stay off
+#: WhatsApp unless the candidate switches them on: each message is a paid template.
 DEFAULTS: dict[str, set[str]] = {
     Category.DEADLINE: {Channel.PUSH, Channel.EMAIL, Channel.WHATSAPP, Channel.TELEGRAM},
-    Category.FOLLOW_UP: {Channel.PUSH},
+    Category.FOLLOW_UP: {Channel.PUSH, Channel.WHATSAPP},
     Category.JOB_ALERT: {Channel.PUSH},
-    Category.RULE_CHANGE: {Channel.PUSH, Channel.EMAIL},
+    Category.RULE_CHANGE: {Channel.PUSH, Channel.EMAIL, Channel.WHATSAPP},
     Category.TASK: {Channel.PUSH},
-    Category.ACCOUNT: {Channel.EMAIL},
+    Category.ACCOUNT: {Channel.EMAIL, Channel.WHATSAPP},
 }
 #: Account messages always go by email, whatever the preferences say.
 ALWAYS_EMAIL = {Category.ACCOUNT}
@@ -111,9 +115,15 @@ def schedule(
     action_url: str = "",
     send_at: datetime | None = None,
     urgent: bool = False,
+    template: str = "",
+    context: dict | None = None,
 ) -> list[str]:
     """Queue ``body`` for every channel the user can and wants to receive it on.
-    Idempotent per (key, channel). Returns the channels chosen."""
+    Idempotent per (key, channel). Returns the channels chosen.
+
+    ``template`` and ``context`` let WhatsApp use the approved template for this
+    kind of message (``apps.notifications.whatsapp.TEMPLATES``); without them
+    it goes out on the general template, built from ``subject`` and ``body``."""
     chosen = channels_for(user, category)
     rows = [
         Delivery(
@@ -125,6 +135,8 @@ def schedule(
             subject=subject[:200],
             body=body,
             action_url=action_url[:500],
+            template=template[:40],
+            context={k: str(v) for k, v in (context or {}).items()},
             not_before=send_at or timezone.now(),
         )
         for channel in chosen
@@ -235,7 +247,8 @@ def _inbox(delivery: Delivery, channel: str, status: str) -> Notification:
         body=delivery.body,
         action_url=delivery.action_url,
         status=status,
-        context={"nasuru_delivery": str(delivery.pk), "category": delivery.category},
+        template_key=delivery.template,
+        context={**delivery.context, "nasuru_delivery": str(delivery.pk), "category": delivery.category},
         sent_at=timezone.now() if status == Notification.Status.SENT else None,
     )
 
@@ -330,6 +343,7 @@ def describe(user) -> dict:
             "end": getattr(getattr(user, "student_profile", None), "quiet_hours_end", None),
         },
         "daily_cap": daily_cap(),
+        "whatsapp": whatsapp.state(user),
     }
 
 

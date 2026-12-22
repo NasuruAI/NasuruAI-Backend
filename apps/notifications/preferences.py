@@ -22,6 +22,7 @@ from datetime import time
 
 from django.utils import timezone
 
+from . import whatsapp
 from .models import (
     ALWAYS_EMAIL_CATEGORIES,
     CHOOSABLE_CHANNELS,
@@ -50,6 +51,13 @@ def live_channels() -> set[str]:
     # so it is available unless somebody has explicitly switched it off.
     if not ChannelConfig.objects.filter(channel=Channel.EMAIL, is_enabled=False).exists():
         live.add(Channel.EMAIL)
+    # WhatsApp through Zoho is configured in settings (key, sender, templates),
+    # so like email it is on unless somebody has explicitly switched it off.
+    if (
+        whatsapp.is_configured()
+        and not ChannelConfig.objects.filter(channel=Channel.WHATSAPP, is_enabled=False).exists()
+    ):
+        live.add(Channel.WHATSAPP)
     return live
 
 
@@ -62,9 +70,7 @@ def is_reachable(user, channel: str) -> bool:
     if channel == Channel.WHATSAPP:
         # WhatsApp Business policy requires a recorded opt-in before the first
         # message, so a number alone is not permission.
-        profile = getattr(user, "student_profile", None)
-        number = (profile.whatsapp if profile else "") or user.phone
-        return bool(number) and bool(getattr(profile, "whatsapp_opted_in_at", None))
+        return whatsapp.opted_in(user) and bool(whatsapp.number_for(user))
     return False
 
 

@@ -183,6 +183,19 @@ PHONE_OTP_SMS_BACKEND = env("PHONE_OTP_SMS_BACKEND", default="console")
 TERMII_API_KEY = env("TERMII_API_KEY", default="")
 TERMII_SENDER_ID = env("TERMII_SENDER_ID", default="Nasuru")
 TERMII_BASE_URL = env("TERMII_BASE_URL", default="https://api.ng.termii.com")
+
+# WhatsApp notifications through Zoho CPaaS (apps.notifications.whatsapp).
+# Businesses may only start a WhatsApp conversation with an approved template,
+# so every notification is a template. ZOHO_WHATSAPP_TEMPLATES maps each kind
+# of notification to its Zoho template key, as JSON; "general" is required
+# (fields: name, title, message, link) and covers every kind without its own.
+# The channel is offered to users only when the key, sender and general
+# template are all set.
+ZOHO_WHATSAPP_API_KEY = env("ZOHO_WHATSAPP_API_KEY", default="")
+ZOHO_WHATSAPP_FROM = env("ZOHO_WHATSAPP_FROM", default="")
+ZOHO_WHATSAPP_API_URL = env("ZOHO_WHATSAPP_API_URL", default="https://cpaas.zoho.com/v1.1/whatsapp")
+ZOHO_WHATSAPP_TEMPLATES = env.json("ZOHO_WHATSAPP_TEMPLATES", default={})
+
 WHATSAPP_OTP_TEMPLATE = env("WHATSAPP_OTP_TEMPLATE", default="")
 WHATSAPP_OTP_TEMPLATE_LANGUAGE = env("WHATSAPP_OTP_TEMPLATE_LANGUAGE", default="en")
 
@@ -319,6 +332,8 @@ REST_FRAMEWORK = {
         # apps.accounts.phone_auth; these stop one address cycling numbers.
         "phone_otp": "20/hour",
         "phone_verify": "30/hour",
+        # Each WhatsApp test is a paid template message to a real phone.
+        "whatsapp_test": "5/hour",
         # A manual inbox sync calls Google; the hourly beat does the rest.
         "inbox_sync": "6/hour",
         # A blanket ceiling for everything else. Generous enough that no real
@@ -475,6 +490,12 @@ CELERY_BEAT_SCHEDULE = {
     "notify-sweep": {"task": "notify.sweep", "schedule": 5 * 60.0},
     # The document vault (B16).
     "candidates-expiry-reminders": {"task": "candidates.expiry_reminders", "schedule": 24 * 60 * 60.0},
+    # Study applications: reminders before each programme's deadline, on every
+    # channel the student chose (WhatsApp included).
+    "applications-deadline-reminders": {
+        "task": "applications.deadline_reminders",
+        "schedule": 6 * 60 * 60.0,
+    },
     "candidates-expire-uploads": {"task": "candidates.expire_uploads", "schedule": 60 * 60.0},
     "candidates-expire-exports": {"task": "candidates.expire_exports", "schedule": 24 * 60 * 60.0},
     # Staff operations (B20): the nightly ATS regression (M3-10).

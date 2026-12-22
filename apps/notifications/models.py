@@ -216,7 +216,10 @@ class ChannelConfig(BaseModel):
         if self.channel == Channel.EMAIL:
             return True  # Django's mail backend is configured in settings.
         if self.channel == Channel.WHATSAPP:
-            return bool(self.access_token and self.whatsapp_phone_number_id)
+            from . import whatsapp
+
+            # Zoho CPaaS (settings) or, as a fallback, the Meta Cloud API (this row).
+            return whatsapp.is_configured() or bool(self.access_token and self.whatsapp_phone_number_id)
         if self.channel == Channel.TELEGRAM:
             return bool(self.access_token and self.telegram_bot_username)
         return False
@@ -301,14 +304,15 @@ ALWAYS_EMAIL_CATEGORIES = {
 }
 
 #: What a user gets before they touch anything. Email on for everything that
-#: matters; the richer channels stay off until the user connects them, because
-#: neither can be used without an explicit opt-in anyway.
+#: matters. WhatsApp is on for the important categories too, but nothing goes
+#: there until the user adds a number and opts in (``preferences.is_reachable``),
+#: so connecting WhatsApp is the choice; Telegram likewise needs a linked chat.
 DEFAULT_PREFERENCES: dict[str, set[str]] = {
     Notification.Category.ACCOUNT: {Channel.EMAIL},
-    Notification.Category.PAYMENT: {Channel.EMAIL},
-    Notification.Category.DOCUMENT: {Channel.EMAIL},
-    Notification.Category.APPLICATION: {Channel.EMAIL},
-    Notification.Category.MESSAGE: {Channel.EMAIL},
+    Notification.Category.PAYMENT: {Channel.EMAIL, Channel.WHATSAPP},
+    Notification.Category.DOCUMENT: {Channel.EMAIL, Channel.WHATSAPP},
+    Notification.Category.APPLICATION: {Channel.EMAIL, Channel.WHATSAPP},
+    Notification.Category.MESSAGE: {Channel.EMAIL, Channel.WHATSAPP},
     Notification.Category.REFERRAL: {Channel.EMAIL},
     # Nudges and announcements. Off by default — opt-in, never opt-out.
     Notification.Category.SYSTEM: set(),

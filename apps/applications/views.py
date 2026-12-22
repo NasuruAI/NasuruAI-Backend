@@ -22,7 +22,7 @@ from apps.billing import services as billing
 from apps.core import audit
 from apps.core.auth import authenticated_user, request_dict
 
-from . import answers
+from . import answers, reminders
 from . import sources as item_sources
 from .models import (
     Application,
@@ -109,6 +109,9 @@ class ApplicationViewSet(ModelViewSet):
             # A school with no published requirement set yet is a real state:
             # the application exists and staff generate the checklist later.
             pass
+        # Deadline reminders start now, not at the next daily run, so a
+        # deadline days away is still announced in time.
+        transaction.on_commit(lambda: reminders.sync(application))
 
     @action(detail=True, methods=["get"])
     def checklist(self, request, pk=None):
@@ -175,6 +178,8 @@ class ApplicationViewSet(ModelViewSet):
             return Response({"status": ["Unknown status."]}, status=status.HTTP_400_BAD_REQUEST)
 
         application.set_status(new_status, user=request.user, note=request.data.get("note", ""))
+        # Submitted, withdrawn or closed: no more "applications close in…".
+        reminders.sync(application)
 
         from apps.notifications.services import notify_application_status
 
