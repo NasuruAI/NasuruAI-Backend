@@ -133,9 +133,12 @@ class TestDefaults:
         """Nudges and tips stay off until somebody asks for them."""
         assert preferences.resolve(student.user, CATEGORY.SYSTEM) == []
 
-    def test_rich_channels_stay_off_until_connected(self, student, reachable_everywhere):
-        # Reachable on all three, but has not asked for WhatsApp or Telegram.
-        assert preferences.resolve(student.user, CATEGORY.DOCUMENT) == [Channel.EMAIL]
+    def test_opting_in_to_whatsapp_brings_the_important_updates_there(self, student, reachable_everywhere):
+        # Opting in to WhatsApp (number + consent) is the choice, so document,
+        # application, payment and message updates go there by default.
+        # Telegram stays off until asked for per category.
+        assert preferences.resolve(student.user, CATEGORY.DOCUMENT) == [Channel.EMAIL, Channel.WHATSAPP]
+        assert preferences.resolve(student.user, CATEGORY.SYSTEM) == []
 
 
 @pytest.mark.django_db

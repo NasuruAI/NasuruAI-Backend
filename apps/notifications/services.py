@@ -112,7 +112,7 @@ def notify_payment_received(payment) -> None:
             "Your dashboard is now unlocked."
         ),
         action_url=f"{settings.FRONTEND_BASE_URL}/dashboard",
-        context={"reference": payment.reference, "amount": str(payment.amount)},
+        context={"reference": payment.reference, "amount": f"{payment.currency} {payment.amount}"},
     )
 
 

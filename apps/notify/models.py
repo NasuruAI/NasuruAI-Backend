@@ -89,6 +89,14 @@ class Delivery(BaseModel):
     subject = models.CharField(max_length=200, blank=True)
     body = models.TextField()
     action_url = models.CharField(max_length=500, blank=True)
+    template = models.CharField(
+        max_length=40,
+        blank=True,
+        help_text="The kind of message (e.g. deadline), which picks its WhatsApp template.",
+    )
+    context = models.JSONField(
+        default=dict, blank=True, help_text="The values that template needs, e.g. date and days."
+    )
     state = models.CharField(max_length=10, choices=State.choices, default=State.QUEUED, db_index=True)
     not_before = models.DateTimeField(db_index=True)
     attempts = models.PositiveSmallIntegerField(default=0)

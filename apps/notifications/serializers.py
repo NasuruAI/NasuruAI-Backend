@@ -18,6 +18,32 @@ class QuietHoursSerializer(serializers.Serializer):
     end = serializers.TimeField(allow_null=True, required=False)
 
 
+class WhatsAppConnectSerializer(serializers.Serializer):
+    """The number to message, as typed. It is normalised (and checked) on save."""
+
+    number = serializers.CharField(max_length=32, required=False, allow_blank=True, trim_whitespace=True)
+
+
+class WhatsAppConsentSerializer(WhatsAppConnectSerializer):
+    """The candidate's settings form: a number and an explicit yes."""
+
+    number = serializers.CharField(max_length=32, trim_whitespace=True)
+    consent = serializers.BooleanField()
+
+    def validate_consent(self, value: bool) -> bool:
+        if not value:
+            raise serializers.ValidationError("Tick the box to agree to WhatsApp messages.")
+        return value
+
+
+class WhatsAppStateSerializer(serializers.Serializer):
+    available = serializers.BooleanField()
+    number = serializers.CharField(allow_blank=True)
+    number_display = serializers.CharField(allow_blank=True)
+    opted_in = serializers.BooleanField()
+    opted_in_at = serializers.DateTimeField(allow_null=True)
+
+
 class InboxSerializer(serializers.ModelSerializer):
     category_display = serializers.CharField(source="get_category_display", read_only=True)
 

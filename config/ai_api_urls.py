@@ -281,6 +281,16 @@ urlpatterns = [
         notify_views.NotifyPreferencesView.as_view(),
         name="me-notify-preferences",
     ),
+    path(
+        "me/notifications/whatsapp/",
+        notify_views.NotifyWhatsAppView.as_view(),
+        name="me-notify-whatsapp",
+    ),
+    path(
+        "me/notifications/whatsapp/test/",
+        notify_views.NotifyWhatsAppTestView.as_view(),
+        name="me-notify-whatsapp-test",
+    ),
     path("me/devices/", notify_views.DeviceListView.as_view(), name="me-devices"),
     path("me/devices/<uuid:device_id>/", notify_views.DeviceDetailView.as_view(), name="me-device"),
     # Study: programmes you can get into, by total cost; scholarships (M4-1–M4-5).

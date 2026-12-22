@@ -10,7 +10,9 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.notifications import whatsapp
 from apps.notifications.preferences import set_quiet_hours
+from apps.notifications.serializers import WhatsAppConsentSerializer
 
 from . import services
 from .models import Device
@@ -38,6 +40,64 @@ class NotifyPreferencesView(APIView):
         except ValueError as exc:
             return Response({"detail": str(exc), "code": "not_allowed"}, status=status.HTTP_400_BAD_REQUEST)
         return Response(services.describe(request.user))
+
+
+class NotifyWhatsAppView(APIView):
+    """The candidate's WhatsApp number and consent, from notification settings.
+
+    PUT saves the number they want messages on (normalised to +234…) and
+    records their consent with it; DELETE stops WhatsApp messages. Both return
+    the whole preferences picture, so the settings screen updates in one go.
+    """
+
+    @extend_schema(request=WhatsAppConsentSerializer, responses={200: dict})
+    def put(self, request):
+        body = WhatsAppConsentSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        if not whatsapp.state(request.user)["available"]:
+            return Response(
+                {"detail": "WhatsApp updates aren't available yet.", "code": "whatsapp_unavailable"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            whatsapp.connect(request.user, body.validated_data["number"])
+        except whatsapp.InvalidNumber as exc:
+            return Response(
+                {"detail": str(exc), "code": "invalid_number", "number": [str(exc)]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(services.describe(request.user))
+
+    @extend_schema(responses={200: dict})
+    def delete(self, request):
+        whatsapp.disconnect(request.user)
+        return Response(services.describe(request.user))
+
+
+class NotifyWhatsAppTestView(APIView):
+    """Send one test message now, so the candidate sees WhatsApp working."""
+
+    throttle_scope = "whatsapp_test"
+
+    @extend_schema(request=None, responses={200: dict})
+    def post(self, request):
+        current = whatsapp.state(request.user)
+        if not current["available"]:
+            return Response(
+                {"detail": "WhatsApp updates aren't available yet.", "code": "whatsapp_unavailable"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not (current["opted_in"] and current["number"]):
+            return Response(
+                {"detail": "Save your WhatsApp number first.", "code": "not_connected"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        sent, error = whatsapp.send_test(request.user)
+        if not sent:
+            return Response({"detail": error, "code": "not_sent"}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response(
+            {"detail": f"Sent to {current['number_display']}. It should arrive in a few seconds."}
+        )
 
 
 class DeviceListView(APIView):

@@ -19,6 +19,7 @@ import requests
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 
+from . import whatsapp
 from .email_templates import render_email_html, render_email_text
 from .models import Channel, ChannelConfig, TelegramLink
 
@@ -138,17 +139,30 @@ def send_email(notification) -> None:
 
 
 # ---------------------------------------------------------------------------
-# WhatsApp — Meta Cloud API
+# WhatsApp — Zoho CPaaS templates, or the Meta Cloud API when Zoho isn't set up
 # ---------------------------------------------------------------------------
 
 
 def whatsapp_number_for(user) -> str:
-    profile = getattr(user, "student_profile", None)
-    number = (profile.whatsapp if profile else "") or getattr(user, "phone", "")
-    return "".join(ch for ch in (number or "") if ch.isdigit())
+    return whatsapp.number_for(user).lstrip("+")
 
 
 def send_whatsapp(notification) -> None:
+    if whatsapp.is_configured():
+        try:
+            whatsapp.send(notification)
+        except (whatsapp.NotConfigured, whatsapp.Refused) as exc:
+            raise ChannelNotConfigured(str(exc)) from exc
+        except whatsapp.Transient as exc:
+            # Anything that isn't ChannelNotConfigured is retried with backoff.
+            raise RuntimeError(str(exc)) from exc
+        return
+    _send_whatsapp_meta(notification)
+
+
+def _send_whatsapp_meta(notification) -> None:
+    """Legacy: free text through Meta. Only delivers inside the 24-hour window
+    after the user last wrote to us, so configure Zoho templates instead."""
     config = _config(Channel.WHATSAPP)
     number = whatsapp_number_for(notification.recipient)
     if not number:

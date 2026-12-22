@@ -318,6 +318,12 @@ def schedule_expiry_reminders(today: date | None = None) -> int:
             subject=f"{document.label or document.get_kind_display()} expires in {days} days",
             body=_expiry_message(document, days),
             action_url="/documents",
+            template="document_expiry",
+            context={
+                "document": document.label or document.get_kind_display(),
+                "date": f"{document.expires_on:%d %B %Y}",
+                "days": str(days),
+            },
         )
         scheduled += 1
     return scheduled
