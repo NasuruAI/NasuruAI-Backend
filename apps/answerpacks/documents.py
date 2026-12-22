@@ -443,3 +443,199 @@ def letter_content(
         "flagged": result.flagged,
         "guidance": result.guidance,
     }
+
+
+# ---------------------------------------------------------------------------
+# Statements of purpose: one study programme, its country's convention.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StatementStyle:
+    title: str
+    #: Its title in the destination's language, when the body can be written in it.
+    local_title: str
+    limit: int  # characters, including spaces
+    pages: int
+    salutation: str
+    closing: str
+    convention: str
+
+
+_ENGLISH_LETTER = "Dear Admissions Committee,"
+
+#: How admissions offices in each destination expect the statement to read.
+STATEMENT_STYLES = {
+    "GB": StatementStyle(
+        "Personal statement",
+        "",
+        4000,
+        1,
+        _ENGLISH_LETTER,
+        "Yours faithfully,",
+        "UK convention: a personal statement of about 500-650 words. Lead with genuine academic interest in "
+        "the subject, show readiness for the course through study and experience, and end with what the "
+        "candidate wants to do with the qualification.",
+    ),
+    "IE": StatementStyle(
+        "Personal statement",
+        "",
+        4000,
+        1,
+        _ENGLISH_LETTER,
+        "Yours faithfully,",
+        "Irish convention: a personal statement of about 500-650 words on academic interest, preparation "
+        "for the course and goals after it.",
+    ),
+    "US": StatementStyle(
+        "Statement of purpose",
+        "",
+        5500,
+        2,
+        _ENGLISH_LETTER,
+        "Sincerely,",
+        "US convention: a statement of purpose of about 700-900 words. Academic and professional "
+        "preparation, the specific interests the candidate wants to pursue, why this programme fits, and "
+        "concrete career goals.",
+    ),
+    "CA": StatementStyle(
+        "Statement of purpose",
+        "",
+        5000,
+        2,
+        _ENGLISH_LETTER,
+        "Sincerely,",
+        "Canadian convention: a statement of purpose of about 600-800 words: preparation, why this programme "
+        "and institution, and career goals. Canadian study-permit officers also read it, so be clear that "
+        "the plan is study first and say how the qualification fits the candidate's career path.",
+    ),
+    "DE": StatementStyle(
+        "Motivation letter",
+        "Motivationsschreiben",
+        3000,
+        1,
+        _ENGLISH_LETTER,
+        "Kind regards,",
+        "German convention: a one-page Motivationsschreiben of about 350-450 words in formal, factual "
+        "letter style. Why this programme at this university, which qualifications and experience prepare "
+        "the candidate for it, and the goal after graduating. No flowery language.",
+    ),
+    "NL": StatementStyle(
+        "Motivation letter",
+        "Motivatiebrief",
+        3000,
+        1,
+        _ENGLISH_LETTER,
+        "Kind regards,",
+        "Dutch convention: a one-page motivation letter of about 350-450 words, direct and concrete: why "
+        "this programme, how the candidate's background prepares them, and what they will do after.",
+    ),
+    "CH": StatementStyle(
+        "Motivation letter",
+        "Motivationsschreiben",
+        3000,
+        1,
+        _ENGLISH_LETTER,
+        "Kind regards,",
+        "Swiss convention: a one-page motivation letter of about 350-450 words in formal, factual style: "
+        "why this programme at this university, preparation, and goals.",
+    ),
+}
+
+
+def statement_style(country: str) -> StatementStyle:
+    return STATEMENT_STYLES.get(country.upper(), STATEMENT_STYLES["GB"])
+
+
+@dataclass(frozen=True)
+class _Employer:
+    name: str
+
+
+@dataclass(frozen=True)
+class ProgrammeBrief:
+    """A study programme shaped like a job posting, so the grounded writer and
+    its judge can treat "the programme" as the citable ``job`` source."""
+
+    title: str
+    employer: _Employer
+    location_text: str
+    description_text: str
+
+
+def programme_brief(programme) -> ProgrammeBrief:
+    school = programme.school
+    country = getattr(school.country, "name", "") if school.country_id else ""
+    details = [
+        f"Programme: {programme.name}",
+        f"Level: {programme.get_level_display()}",
+        programme.subject and f"Subject: {programme.subject}",
+        programme.duration_months and f"Duration: {programme.duration_months} months",
+        programme.language_of_instruction and f"Taught in: {programme.language_of_instruction}",
+        school.description and f"About the institution: {school.description[:1500]}",
+    ]
+    return ProgrammeBrief(
+        title=programme.name,
+        employer=_Employer(school.name),
+        location_text=", ".join(p for p in [school.city, country] if p),
+        description_text="\n".join(d for d in details if d),
+    )
+
+
+def statement_content(
+    candidate, programme, country: str, *, in_local_language: bool = False, subject: str = ""
+) -> dict | None:
+    """A statement of purpose for ``programme``, in ``country``'s convention,
+    from the candidate's confirmed profile only. ``None`` when there is
+    nothing to write from."""
+    fmt = format_for(country)
+    style = statement_style(country)
+    local = in_local_language and bool(fmt.language) and bool(style.local_title)
+    facts = _confirmed(candidate)
+    writer_facts = [
+        {"id": fid, "kind": kind, **data}
+        for kind in ("education", "work", "certification", "test_score", "skill", "language")
+        for fid, data in facts.get(kind, [])
+    ]
+    if not any(fact["kind"] in ("education", "work") for fact in writer_facts):
+        return None
+    task = (
+        f"Write the body of a {style.title.lower()} for admission to the study programme given as the job "
+        "(the employer is the university). Paragraphs separated by blank lines. No greeting, no sign-off, "
+        "no address block: those are added for you. Cover the candidate's academic background and relevant "
+        "experience (only from the facts), why this subject and this programme (cite job), and their goals "
+        "after graduating, stated as intentions, not achievements. "
+        f"{style.convention}"
+    )
+    result = write.grounded(
+        task,
+        style.limit,
+        writer_facts,
+        programme_brief(programme),
+        purpose="answerpacks.statement",
+        subject=subject,
+        language=fmt.language if local else "",
+    )
+    if result is None:
+        return None
+    header = _header(candidate)
+    title = style.local_title if local else style.title
+    salutation, closing = style.salutation, style.closing
+    date = timezone.localdate().strftime("%d %B %Y")
+    if local:
+        scaffold = _LETTER_SCAFFOLD[fmt.language]
+        salutation, closing = scaffold["salutation"], scaffold["closing"]
+        date = timezone.localdate().strftime("%d.%m.%Y")
+    return {
+        "kind": "statement",
+        "format": fmt.code,
+        **header,
+        "date": date,
+        "recipient": f"Admissions, {programme.school.name}",
+        "subject": f"{title}: {programme.name}",
+        "salutation": salutation,
+        "paragraphs": [p.strip() for p in result.text.split("\n\n") if p.strip()],
+        "closing": closing,
+        "flagged": result.flagged,
+        "guidance": result.guidance,
+    }

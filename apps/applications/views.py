@@ -16,10 +16,14 @@ from apps.accounts.permissions import (
     HasAdminPermission,
     is_staff_user,
 )
+from apps.answerpacks import documents as document_formats
+from apps.answerpacks import services as pack_services
+from apps.billing import services as billing
 from apps.core import audit
 from apps.core.auth import authenticated_user, request_dict
 
 from . import answers
+from . import sources as item_sources
 from .models import (
     Application,
     ChecklistItemInstance,
@@ -29,9 +33,12 @@ from .models import (
 from .serializers import (
     AnswerItemSerializer,
     ApplicationSerializer,
+    AttachSourceSerializer,
     ChecklistItemSerializer,
     ChecklistSerializer,
+    ItemSourcesSerializer,
     ReviewItemSerializer,
+    SourceDocumentSerializer,
     StaffApplicationSerializer,
     StudentDocumentSerializer,
     UploadDocumentSerializer,
@@ -379,6 +386,133 @@ class ChecklistItemViewSet(ReadOnlyModelViewSet):
             notify_document_verified(item)
 
         return Response(ChecklistItemSerializer(item).data)
+
+    def _own_item(self, request):
+        """The item, when it's the requester's own application: building and
+        attaching use the student's own profile, never a staff member's."""
+        item = self.get_object()
+        if item.checklist.application.student.user_id != request.user.pk:
+            return None
+        return item
+
+    @extend_schema(responses={200: ItemSourcesSerializer})
+    @action(detail=True, methods=["get"])
+    def sources(self, request, pk=None):
+        """Documents the student already has that could meet this requirement
+        (from onboarding, written by Nasuru, or sent with another
+        application), and what Nasuru can write for it."""
+        item = self._own_item(request)
+        if item is None:
+            return Response({"detail": "Only the student can see this."}, status=status.HTTP_403_FORBIDDEN)
+        found = item_sources.sources(item, request.user)
+        return Response(ItemSourcesSerializer(_sources_payload(found)).data)
+
+    @extend_schema(request=AttachSourceSerializer, responses={200: ChecklistItemSerializer})
+    @action(detail=True, methods=["post"])
+    def attach(self, request, pk=None):
+        """Use a document the student already has for this requirement; it goes
+        for review like an upload."""
+        item = self._own_item(request)
+        if item is None:
+            return Response(
+                {"detail": "Documents are added by the student."}, status=status.HTTP_403_FORBIDDEN
+            )
+        body = AttachSourceSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            item = item_sources.attach(
+                item, request.user, body.validated_data["origin"], body.validated_data["id"]
+            )
+        except item_sources.SourceError as exc:
+            return Response({"detail": str(exc)}, status=exc.status)
+        audit.record(
+            "update",
+            target=item,
+            actor=request.user,
+            metadata={"origin": body.validated_data["origin"], "source_id": str(body.validated_data["id"])},
+            target_label=f"Existing document for {item.label}",
+        )
+        return Response(ChecklistItemSerializer(item).data)
+
+    @extend_schema(request=None, responses={202: SourceDocumentSerializer, 200: SourceDocumentSerializer})
+    @action(detail=True, methods=["post"])
+    def build(self, request, pk=None):
+        """Have Nasuru write this requirement's document (a CV, a statement of
+        purpose) from the student's profile, in the destination's convention.
+        Written in the background: poll the sources until it's ready."""
+        item = self._own_item(request)
+        if item is None:
+            return Response({"detail": "Only the student can do this."}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            document, created = item_sources.build(item, request.user)
+        except item_sources.SourceError as exc:
+            return Response({"detail": str(exc)}, status=exc.status)
+        except billing.QuotaExceeded as exc:
+            return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_402_PAYMENT_REQUIRED)
+        except pack_services.PackError as exc:
+            return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            SourceDocumentSerializer(_generated_row(document)).data,
+            status=status.HTTP_202_ACCEPTED if created else status.HTTP_200_OK,
+        )
+
+
+def _generated_row(document) -> dict:
+    where = (
+        document.programme.school.name
+        if document.programme_id
+        else document_formats.format_for(document.country).title
+    )
+    return {
+        "origin": "generated",
+        "id": document.pk,
+        "title": document.get_kind_display(),
+        "detail": f"Written by Nasuru from your profile · {where}",
+        "status": document.status,
+        "country": document.country,
+        "created_at": document.created_at,
+    }
+
+
+def _sources_payload(found) -> dict:
+    rows = [_generated_row(d) for d in found.generated]
+    rows += [
+        {
+            "origin": "vault",
+            "id": d.pk,
+            "title": d.label or d.get_kind_display(),
+            "detail": f"From your profile · {d.original_filename}",
+            "status": "ready",
+            "country": "",
+            "created_at": d.created_at,
+        }
+        for d in found.vault
+    ]
+    rows += [
+        {
+            "origin": "previous",
+            "id": d.pk,
+            "title": d.title,
+            "detail": f"Sent with another application · {d.current_upload.original_filename}",
+            "status": "ready",
+            "country": "",
+            "created_at": d.current_upload.created_at,
+        }
+        for d in found.previous
+    ]
+    builder_label = {"cv": "CV", "statement": "Statement of purpose"}.get(found.builder, "")
+    builder_format = ""
+    if found.builder == "cv":
+        builder_format = document_formats.format_for(found.country).title
+    elif found.builder == "statement":
+        builder_format = document_formats.statement_style(found.country).title
+    return {
+        "builder": found.builder,
+        "builder_label": builder_label,
+        "builder_format": builder_format,
+        "country": found.country,
+        "documents": rows,
+    }
 
 
 def _document_for_item(item: ChecklistItemInstance, student, title: str) -> StudentDocument:

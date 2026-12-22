@@ -375,6 +375,7 @@ SPECTACULAR_SETTINGS = {
         "ApplicationStatusEnum": "apps.applications.models.APPLICATION_STATUS_CHOICES",
         "ChecklistItemStatusEnum": "apps.applications.models.CHECKLIST_ITEM_STATUS_CHOICES",
         "DocumentUploadStatusEnum": "apps.applications.models.DOCUMENT_UPLOAD_STATUS_CHOICES",
+        "DocumentOriginEnum": "apps.applications.serializers.DOCUMENT_ORIGINS",
         # Forms and requirement sets share one draft/published/archived
         # lifecycle by design, so they share one enum name.
         "PublishStatusEnum": "apps.forms_engine.models.FORM_STATUS_CHOICES",

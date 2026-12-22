@@ -117,11 +117,13 @@ def generate_document(ctx):
     document = GeneratedDocument.objects.filter(pk=ctx.payload["document_id"]).first()
     if document is None or document.status != GeneratedDocument.Status.QUEUED:
         return {"outcome": "nothing to do"}
-    key = services.document_key(document.candidate_id, document.job_id, document.country, document.kind)
+    key = services.document_key(
+        document.candidate_id, document.job_id, document.country, document.kind, document.programme_id
+    )
     try:
         ctx.step("charge", lambda: billing.consume(document.candidate, services.DOCUMENT_METER, key))
     except billing.QuotaExceeded:
-        reason = "Your plan doesn't include more CVs this month. Upgrade to make one."
+        reason = "Your plan doesn't include more documents this month. Upgrade to make one."
         return {
             "outcome": ctx.step(
                 "failed", lambda: services.fail_document(document.pk, "quota_exceeded", reason)
@@ -140,7 +142,7 @@ def generate_document(ctx):
     if content is None:
         reason = (
             "We couldn't write this right now. You haven't been charged."
-            if document.kind == GeneratedDocument.Kind.COVER_LETTER
+            if document.kind != GeneratedDocument.Kind.CV
             else "We couldn't build this CV. You haven't been charged."
         )
         return {
