@@ -466,3 +466,33 @@ class ErasureRecord(models.Model):
 
     def __str__(self) -> str:
         return f"Erasure of {self.candidate_ref}"
+
+
+#: The sections a public profile shows unless the candidate changes them. Test
+#: scores are left out by default: they are often only for a visa file.
+PUBLIC_PROFILE_SECTIONS = ["work", "education", "certification", "skill", "language"]
+
+
+def public_profile_sections() -> list[str]:
+    return list(PUBLIC_PROFILE_SECTIONS)
+
+
+class PublicProfile(BaseModel):
+    """A shareable page of the candidate's confirmed profile: a portfolio, and
+    a resume when printed. Off until they turn it on; the link has a random
+    part, so it can't be guessed, and can be replaced to cut off old copies.
+    Email and phone are hidden unless they choose to show them."""
+
+    candidate = models.OneToOneField(Candidate, on_delete=models.CASCADE, related_name="public_profile")
+    slug = models.SlugField(max_length=64, unique=True)
+    enabled = models.BooleanField(default=False)
+    headline = models.CharField(max_length=140, blank=True)
+    about = models.TextField(max_length=1200, blank=True)
+    show_email = models.BooleanField(default=False)
+    show_phone = models.BooleanField(default=False)
+    sections = models.JSONField(default=public_profile_sections)
+    view_count = models.PositiveIntegerField(default=0)
+    last_viewed_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self) -> str:
+        return f"Public profile {self.slug}{'' if self.enabled else ' (off)'}"

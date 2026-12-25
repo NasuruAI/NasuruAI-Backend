@@ -7,15 +7,16 @@ A candidate only ever sees their own records: every queryset starts from the
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.parsers import BaseParser, FormParser, MultiPartParser
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.core.idempotency import idempotent
 
-from . import data_rights, services, uploads, vault
+from . import data_rights, public_profile, services, uploads, vault
 from .models import DataExport, FundsCheck, OccupationCode, ProfileFact, UploadSession
 from .serializers import (
     CandidateDocumentSerializer,
@@ -538,3 +539,88 @@ class ErasureView(APIView):
             },
             status=status.HTTP_202_ACCEPTED,
         )
+
+
+# --- Shareable profile ------------------------------------------------------------------------
+
+
+class PublicProfileSettingsSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField(required=False)
+    headline = serializers.CharField(max_length=140, required=False, allow_blank=True)
+    about = serializers.CharField(max_length=1200, required=False, allow_blank=True)
+    show_email = serializers.BooleanField(required=False)
+    show_phone = serializers.BooleanField(required=False)
+    sections = serializers.ListField(
+        child=serializers.ChoiceField(choices=public_profile.SECTIONS), required=False
+    )
+
+
+class PublicProfileStateSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    slug = serializers.CharField()
+    url = serializers.CharField()
+    headline = serializers.CharField(allow_blank=True)
+    suggested_headline = serializers.CharField(allow_blank=True)
+    about = serializers.CharField(allow_blank=True)
+    show_email = serializers.BooleanField()
+    show_phone = serializers.BooleanField()
+    has_verified_phone = serializers.BooleanField()
+    sections = serializers.ListField(child=serializers.CharField())
+    view_count = serializers.IntegerField()
+    last_viewed_at = serializers.DateTimeField(allow_null=True)
+
+
+class PublicProfileSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    first_name = serializers.CharField(allow_blank=True)
+    headline = serializers.CharField(allow_blank=True)
+    about = serializers.CharField(allow_blank=True)
+    email = serializers.CharField(allow_blank=True)
+    phone = serializers.CharField(allow_blank=True)
+    sections = serializers.DictField(child=serializers.ListField(child=serializers.DictField()))
+    updated_at = serializers.DateTimeField()
+
+
+class PublicProfileSettingsView(APIView):
+    """The candidate's shareable profile: on or off, what it shows, its link."""
+
+    @extend_schema(responses=PublicProfileStateSerializer)
+    def get(self, request):
+        profile = public_profile.get_or_create(_candidate(request))
+        return Response(public_profile.settings_view(profile))
+
+    @extend_schema(request=PublicProfileSettingsSerializer, responses=PublicProfileStateSerializer)
+    def patch(self, request):
+        body = PublicProfileSettingsSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        profile = public_profile.update(
+            public_profile.get_or_create(_candidate(request)), body.validated_data
+        )
+        return Response(public_profile.settings_view(profile))
+
+
+class PublicProfileNewLinkView(APIView):
+    """Replace the link, so copies of the old one stop working."""
+
+    @extend_schema(request=None, responses=PublicProfileStateSerializer)
+    def post(self, request):
+        profile = public_profile.new_link(public_profile.get_or_create(_candidate(request)))
+        return Response(public_profile.settings_view(profile))
+
+
+class PublicProfileView(APIView):
+    """Public, no login: the profile page anyone with the link sees."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_classes = [AnonRateThrottle]
+
+    @extend_schema(responses=PublicProfileSerializer)
+    def get(self, request, slug):
+        view = public_profile.public_view(slug)
+        if view is None:
+            return Response(
+                {"detail": "This profile isn't shared, or the link has changed.", "code": "not_found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(view)

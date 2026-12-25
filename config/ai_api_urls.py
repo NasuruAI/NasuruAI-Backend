@@ -146,6 +146,14 @@ urlpatterns = [
     path("me/questionnaire/", candidate_views.QuestionnaireView.as_view(), name="me-questionnaire"),
     path("me/destination/", candidate_views.DestinationView.as_view(), name="me-destination"),
     path("me/occupation/", candidate_views.OccupationView.as_view(), name="me-occupation"),
+    # The shareable profile: a portfolio page, and a resume in print.
+    path("me/public-profile/", candidate_views.PublicProfileSettingsView.as_view(), name="me-public-profile"),
+    path(
+        "me/public-profile/new-link/",
+        candidate_views.PublicProfileNewLinkView.as_view(),
+        name="me-public-profile-new-link",
+    ),
+    path("profiles/<slug:slug>/", candidate_views.PublicProfileView.as_view(), name="public-profile"),
     path(
         "me/occupation/suggestions/",
         candidate_views.OccupationSuggestionsView.as_view(),
