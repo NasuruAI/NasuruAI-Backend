@@ -29,6 +29,13 @@ def sent(no_throttling):
 
 
 @pytest.fixture
+def both_channels():
+    """WhatsApp and SMS can both deliver (WhatsApp first), as in production."""
+    with mock.patch.object(otp_delivery, "available_channels", lambda: ["whatsapp", "sms"]):
+        yield
+
+
+@pytest.fixture
 def client():
     return APIClient()
 
@@ -159,7 +166,7 @@ def test_five_wrong_guesses_kill_the_code_even_for_the_right_one(client, sent):
     assert not User.objects.exists()
 
 
-def test_a_wrong_guess_counts_against_every_live_code(client, sent):
+def test_a_wrong_guess_counts_against_every_live_code(client, sent, both_channels):
     client.post(CODE_URL, {"phone": NUMBER}, format="json")
     _age_codes(2)
     client.post(CODE_URL, {"phone": NUMBER, "channel": "whatsapp"}, format="json")
@@ -169,8 +176,8 @@ def test_a_wrong_guess_counts_against_every_live_code(client, sent):
     )
 
 
-def test_either_live_code_works_and_both_are_spent(client, sent):
-    client.post(CODE_URL, {"phone": NUMBER}, format="json")
+def test_either_live_code_works_and_both_are_spent(client, sent, both_channels):
+    client.post(CODE_URL, {"phone": NUMBER, "channel": "sms"}, format="json")
     sms_code = sent[-1][2]
     _age_codes(2)
     client.post(CODE_URL, {"phone": NUMBER, "channel": "whatsapp"}, format="json")
@@ -187,34 +194,54 @@ def test_either_live_code_works_and_both_are_spent(client, sent):
         assert late.json()["code"] == "invalid_code"
 
 
-# --- Delivery: SMS first, WhatsApp after 60 s --------------------------------
+# --- Delivery: WhatsApp first, SMS as the fallback, a minute between codes -----
 
 
-def test_the_response_says_when_whatsapp_can_be_offered(client, sent):
+def test_codes_go_to_whatsapp_first(client, sent, both_channels):
+    body = client.post(CODE_URL, {"phone": NUMBER}, format="json").json()
+    assert sent[-1][0] == "whatsapp" and body["channel"] == "whatsapp"
+    assert body["channels"] == ["whatsapp", "sms"]
+
+
+def test_without_whatsapp_codes_go_by_sms(client, sent):
+    body = client.post(CODE_URL, {"phone": NUMBER}, format="json").json()
+    assert sent[-1][0] == "sms" and body["channels"] == ["sms"]
+
+
+def test_a_channel_that_cannot_deliver_is_refused(client, sent):
+    response = client.post(CODE_URL, {"phone": NUMBER, "channel": "whatsapp"}, format="json")
+    assert response.status_code == 400 and response.json()["code"] == "channel_unavailable"
+    assert not sent
+
+
+def test_with_no_channel_at_all_the_code_request_says_so(client, sent):
+    with mock.patch.object(otp_delivery, "available_channels", list):
+        response = client.post(CODE_URL, {"phone": NUMBER}, format="json")
+    assert response.status_code == 503 and response.json()["code"] == "delivery_failed"
+
+
+def test_the_response_says_when_a_new_code_can_be_asked_for(client, sent):
     before = timezone.now()
     body = client.post(CODE_URL, {"phone": NUMBER}, format="json").json()
-    offered = timezone.datetime.fromisoformat(body["whatsapp_available_at"])
+    offered = timezone.datetime.fromisoformat(body["resend_available_at"])
     assert timedelta(seconds=59) <= offered - before <= timedelta(seconds=62)
+    assert body["whatsapp_available_at"] == body["resend_available_at"]  # old clients
 
 
-def test_whatsapp_is_refused_before_an_sms_has_had_60_seconds(client, sent):
-    no_sms = client.post(CODE_URL, {"phone": NUMBER, "channel": "whatsapp"}, format="json")
-    assert no_sms.status_code == 429
-    assert no_sms.json()["code"] == "whatsapp_not_yet"
-
+def test_a_new_code_is_refused_until_the_last_has_had_60_seconds(client, sent, both_channels):
     client.post(CODE_URL, {"phone": NUMBER}, format="json")
-    too_soon = client.post(CODE_URL, {"phone": NUMBER, "channel": "whatsapp"}, format="json")
+    too_soon = client.post(CODE_URL, {"phone": NUMBER, "channel": "sms"}, format="json")
     assert too_soon.status_code == 429
-    assert "retry_at" in too_soon.json()
+    assert too_soon.json()["code"] == "too_soon" and "retry_at" in too_soon.json()
     assert int(too_soon["Retry-After"]) <= 60
 
 
-def test_whatsapp_is_sent_once_the_sms_has_had_60_seconds(client, sent):
+def test_sms_is_sent_once_the_whatsapp_code_has_had_60_seconds(client, sent, both_channels):
     client.post(CODE_URL, {"phone": NUMBER}, format="json")
     _age_codes(1.1)
-    response = client.post(CODE_URL, {"phone": NUMBER, "channel": "whatsapp"}, format="json")
+    response = client.post(CODE_URL, {"phone": NUMBER, "channel": "sms"}, format="json")
     assert response.status_code == 200
-    assert sent[-1][0] == "whatsapp"
+    assert sent[-1][0] == "sms"
 
 
 # --- Five codes an hour --------------------------------------------------------
@@ -223,13 +250,15 @@ def test_whatsapp_is_sent_once_the_sms_has_had_60_seconds(client, sent):
 def test_the_sixth_code_in_an_hour_is_refused_with_the_time_to_retry(client, sent):
     for _ in range(phone_auth.MAX_CODES_PER_HOUR):
         assert client.post(CODE_URL, {"phone": NUMBER}, format="json").status_code == 200
+        _age_codes(1.1)
     sixth = client.post(CODE_URL, {"phone": NUMBER}, format="json")
     assert sixth.status_code == 429
     body = sixth.json()
     assert body["code"] == "too_many_codes"
     assert "You can ask again at" in body["detail"]
     retry_at = timezone.datetime.fromisoformat(body["retry_at"])
-    assert timedelta(minutes=59) < retry_at - timezone.now() <= timedelta(hours=1)
+    # The codes were backdated 1.1 minutes between requests.
+    assert timedelta(minutes=57) < retry_at - timezone.now() <= timedelta(hours=1)
     assert int(sixth["Retry-After"]) > 3500
     assert len(sent) == phone_auth.MAX_CODES_PER_HOUR
 
@@ -237,6 +266,7 @@ def test_the_sixth_code_in_an_hour_is_refused_with_the_time_to_retry(client, sen
 def test_the_limit_is_per_number_however_it_is_typed(client, sent):
     for typed in ["08031234567", "+2348031234567", "2348031234567", "0803 123 4567", "0803-123-4567"]:
         client.post(CODE_URL, {"phone": typed}, format="json")
+        _age_codes(1.1)
     assert client.post(CODE_URL, {"phone": "08031234567"}, format="json").status_code == 429
     assert client.post(CODE_URL, {"phone": "08039999999"}, format="json").status_code == 200
 
@@ -244,6 +274,7 @@ def test_the_limit_is_per_number_however_it_is_typed(client, sent):
 def test_codes_older_than_an_hour_no_longer_count(client, sent):
     for _ in range(phone_auth.MAX_CODES_PER_HOUR):
         client.post(CODE_URL, {"phone": NUMBER}, format="json")
+        _age_codes(1.1)
     _age_codes(61)
     assert client.post(CODE_URL, {"phone": NUMBER}, format="json").status_code == 200
 
@@ -303,10 +334,63 @@ def test_a_termii_refusal_is_a_delivery_failure(settings):
             otp_delivery.send("sms", E164, "123456")
 
 
-def test_whatsapp_needs_the_channel_and_a_template(settings):
+def test_whatsapp_needs_zoho_or_the_meta_channel_and_a_template(settings):
+    settings.ZOHO_WHATSAPP_API_KEY = ""
     settings.WHATSAPP_OTP_TEMPLATE = ""
+    assert not otp_delivery.whatsapp_available()
     with pytest.raises(otp_delivery.DeliveryFailed, match="WHATSAPP_OTP_TEMPLATE"):
         otp_delivery.send("whatsapp", E164, "123456")
+
+
+@pytest.fixture
+def zoho(settings):
+    settings.ZOHO_WHATSAPP_API_KEY = "key"
+    settings.ZOHO_WHATSAPP_FROM = "+15550001111"
+    settings.ZOHO_WHATSAPP_API_URL = "https://cpaas.zoho.test/v1.1/whatsapp"
+    settings.ZOHO_WHATSAPP_TEMPLATES = {"general": "tpl-general"}
+    settings.FRONTEND_BASE_URL = "https://nasuru.com"
+    return settings
+
+
+def test_whatsapp_codes_go_through_zoho_on_the_general_template_until_an_otp_one_exists(zoho):
+    assert otp_delivery.available_channels()[0] == "whatsapp"
+    with mock.patch("apps.notifications.whatsapp.requests.post") as post:
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = {"data": [{"message_id": "m1"}]}
+        otp_delivery.send("whatsapp", E164, "123456")
+    body = post.call_args.kwargs["json"]
+    assert body["to"] == E164 and body["from"] == "+15550001111" and body["template_key"] == "tpl-general"
+    assert "123456" in body["merge_info"]["message"]
+    assert body["merge_info"]["link"] == "https://nasuru.com/ai/login"
+    assert post.call_args.kwargs["headers"]["Authorization"] == "Zoho-enczapikey key"
+
+
+def test_whatsapp_codes_use_the_authentication_template_once_configured(zoho):
+    zoho.ZOHO_WHATSAPP_TEMPLATES = {"general": "tpl-general", "otp": "tpl-otp"}
+    with mock.patch("apps.notifications.whatsapp.requests.post") as post:
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = {}
+        otp_delivery.send("whatsapp", E164, "654321")
+    body = post.call_args.kwargs["json"]
+    assert body["template_key"] == "tpl-otp" and body["merge_info"] == {"code": "654321"}
+
+
+@pytest.mark.parametrize("status", [400, 401, 500])
+def test_a_zoho_refusal_is_a_delivery_failure(zoho, status):
+    with mock.patch("apps.notifications.whatsapp.requests.post") as post:
+        post.return_value.status_code = status
+        post.return_value.json.return_value = {"error": {"message": "nope"}}
+        with pytest.raises(otp_delivery.DeliveryFailed):
+            otp_delivery.send("whatsapp", E164, "123456")
+
+
+def test_sms_is_not_offered_in_production_without_a_provider(settings):
+    settings.ENVIRONMENT = "production"
+    settings.PHONE_OTP_SMS_BACKEND = "console"
+    assert not otp_delivery.sms_available()
+    settings.PHONE_OTP_SMS_BACKEND = "termii"
+    settings.TERMII_API_KEY = "k"
+    assert otp_delivery.sms_available()
 
 
 def test_old_code_rows_are_purged():

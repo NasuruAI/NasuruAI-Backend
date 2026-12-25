@@ -195,6 +195,10 @@ ZOHO_WHATSAPP_API_KEY = env("ZOHO_WHATSAPP_API_KEY", default="")
 ZOHO_WHATSAPP_FROM = env("ZOHO_WHATSAPP_FROM", default="")
 ZOHO_WHATSAPP_API_URL = env("ZOHO_WHATSAPP_API_URL", default="https://cpaas.zoho.com/v1.1/whatsapp")
 ZOHO_WHATSAPP_TEMPLATES = env.json("ZOHO_WHATSAPP_TEMPLATES", default={})
+# Sign-in codes go out on the "otp" template when it is set: a Zoho template of
+# type Authentication, the only kind Meta allows to carry a code. Until then the
+# general template carries them. ZOHO_WHATSAPP_OTP_FIELD is its code field.
+ZOHO_WHATSAPP_OTP_FIELD = env("ZOHO_WHATSAPP_OTP_FIELD", default="code")
 
 WHATSAPP_OTP_TEMPLATE = env("WHATSAPP_OTP_TEMPLATE", default="")
 WHATSAPP_OTP_TEMPLATE_LANGUAGE = env("WHATSAPP_OTP_TEMPLATE_LANGUAGE", default="en")

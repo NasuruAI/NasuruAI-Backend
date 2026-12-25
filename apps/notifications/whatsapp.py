@@ -332,6 +332,44 @@ def send(notification) -> str:
         raise NotConfigured("This account has not opted in to WhatsApp.")
 
     template_key, merge_info = render(notification, cfg)
+    return _post(cfg, to, template_key, merge_info)
+
+
+#: The kind whose Zoho template is an Authentication template (Meta's only
+#: category allowed to carry a one-time code), and its merge field for the code.
+OTP = "otp"
+
+
+def code_message(code: str) -> tuple[str, str]:
+    """The title and text of a sign-in code sent through the general template."""
+    return (
+        "Your Nasuru sign-in code",
+        f"Your code is {code}. It expires in 10 minutes. Never share it with anyone, not even Nasuru staff.",
+    )
+
+
+def send_code(to: str, code: str) -> str:
+    """Send a sign-in code to ``to`` (E.164). The person asked for it on this
+    number a moment ago, so there is no opt-in to check.
+
+    Uses the ``otp`` Authentication template when one is configured; until then
+    the general template carries the code, so sign-in works from day one."""
+    cfg = config()
+    if cfg is None:
+        raise NotConfigured("WhatsApp through Zoho isn't configured (key, sender and general template).")
+    if cfg.templates.get(OTP):
+        field = getattr(settings, "ZOHO_WHATSAPP_OTP_FIELD", "") or "code"
+        return _post(cfg, to, cfg.templates[OTP], {field: code})
+    title, message = code_message(code)
+    return _post(
+        cfg,
+        to,
+        cfg.templates[GENERAL],
+        {"name": "there", "title": title, "message": message, "link": clean(absolute("/ai/login"), 500)},
+    )
+
+
+def _post(cfg: Config, to: str, template_key: str, merge_info: dict[str, str]) -> str:
     try:
         response = requests.post(
             cfg.url,

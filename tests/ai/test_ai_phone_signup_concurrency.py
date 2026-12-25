@@ -17,8 +17,8 @@ def test_two_verifications_of_one_number_create_exactly_one_account(run_concurre
     codes = []
     with mock.patch.object(otp_delivery, "send", lambda channel, phone, code: codes.append(code)):
         phone_auth.request_code(E164)
-        PhoneOtp.objects.update(created_at=PhoneOtp.objects.get().created_at - phone_auth.WHATSAPP_AFTER)
-        phone_auth.request_code(E164, channel="whatsapp")
+        PhoneOtp.objects.update(created_at=PhoneOtp.objects.get().created_at - phone_auth.RESEND_AFTER)
+        phone_auth.request_code(E164)
 
     def verify(i):
         return phone_auth.verify_code(E164, codes[i % len(codes)], accept_terms=True).created
@@ -34,7 +34,9 @@ def test_two_verifications_of_one_number_create_exactly_one_account(run_concurre
     assert all(e is None or isinstance(e, phone_auth.PhoneAuthError) for e in errors)
 
 
-def test_a_burst_of_requests_never_sends_more_than_five_codes(run_concurrently):
+def test_a_burst_of_requests_sends_one_code(run_concurrently):
+    """The per-number lock serialises the burst: the first sends, and every other
+    is told to give that code a minute (so the hourly cap is never reached)."""
     sent = []
     with mock.patch.object(otp_delivery, "send", lambda channel, phone, code: sent.append(code)):
 
@@ -47,5 +49,5 @@ def test_a_burst_of_requests_never_sends_more_than_five_codes(run_concurrently):
 
         results, errors = run_concurrently(ask, 12)
     assert errors == [None] * 12
-    assert Counter(results) == {"sent": 5, "too_many_codes": 7}
-    assert PhoneOtp.objects.count() == 5 == len(sent)
+    assert Counter(results) == {"sent": 1, "too_soon": 11}
+    assert PhoneOtp.objects.count() == 1 == len(sent)

@@ -208,14 +208,26 @@ class MfaStatusSerializer(serializers.Serializer):
 
 class PhoneCodeRequestSerializer(serializers.Serializer):
     phone = serializers.CharField(max_length=32)
-    channel = serializers.ChoiceField(choices=["sms", "whatsapp"], default="sms")
+    channel = serializers.ChoiceField(
+        choices=["whatsapp", "sms"],
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text="Leave blank for the first choice (WhatsApp when it's available).",
+    )
 
 
 class PhoneCodeSentSerializer(serializers.Serializer):
     channel = serializers.CharField()
     expires_at = serializers.DateTimeField()
+    resend_available_at = serializers.DateTimeField(
+        help_text="When the client may ask for a new code, on any channel in `channels`."
+    )
+    channels = serializers.ListField(
+        child=serializers.CharField(), help_text="The channels that can deliver a code, first choice first."
+    )
     whatsapp_available_at = serializers.DateTimeField(
-        help_text="When the client may offer WhatsApp delivery instead of SMS."
+        help_text="Deprecated: the same as `resend_available_at`."
     )
 
 
