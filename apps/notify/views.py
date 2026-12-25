@@ -10,6 +10,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts import phone_auth
 from apps.notifications import whatsapp
 from apps.notifications.preferences import set_quiet_hours
 from apps.notifications.serializers import WhatsAppConsentSerializer
@@ -42,12 +43,22 @@ class NotifyPreferencesView(APIView):
         return Response(services.describe(request.user))
 
 
+def _invalid_number(exc: Exception) -> Response:
+    return Response(
+        {"detail": str(exc), "code": "invalid_number", "number": [str(exc)]},
+        status=status.HTTP_400_BAD_REQUEST,
+    )
+
+
 class NotifyWhatsAppView(APIView):
     """The candidate's WhatsApp number and consent, from notification settings.
 
     PUT saves the number they want messages on (normalised to +234…) and
-    records their consent with it; DELETE stops WhatsApp messages. Both return
-    the whole preferences picture, so the settings screen updates in one go.
+    records their consent with it. The number must be proven first: it is the
+    account's verified sign-in number, or ``code`` is the one we sent to it
+    (``code_required`` asks for one). DELETE stops WhatsApp messages. Both
+    return the whole preferences picture, so the settings screen updates in
+    one go.
     """
 
     @extend_schema(request=WhatsAppConsentSerializer, responses={200: dict})
@@ -57,14 +68,33 @@ class NotifyWhatsAppView(APIView):
         # Saved even before WhatsApp is live on our side: the number and the
         # consent don't depend on the provider, and messages start the moment
         # it is configured, with nobody having to come back to this screen.
+        user = request.user
         try:
-            whatsapp.connect(request.user, body.validated_data["number"])
+            number = whatsapp.normalise(body.validated_data["number"])
         except whatsapp.InvalidNumber as exc:
-            return Response(
-                {"detail": str(exc), "code": "invalid_number", "number": [str(exc)]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return Response(services.describe(request.user))
+            return _invalid_number(exc)
+        if number != whatsapp.verified_account_number(user):
+            code = body.validated_data["code"]
+            if not code:
+                return Response(
+                    {
+                        "detail": "Enter the code we sent to this number on WhatsApp.",
+                        "code": "code_required",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                phone_auth.confirm_number(number, code)
+            except phone_auth.PhoneAuthError as exc:
+                return Response(
+                    {"detail": str(exc), "code": exc.code, "code_field": [str(exc)]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        try:
+            whatsapp.connect(user, number)
+        except whatsapp.InvalidNumber as exc:
+            return _invalid_number(exc)
+        return Response(services.describe(user))
 
     @extend_schema(responses={200: dict})
     def delete(self, request):

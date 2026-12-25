@@ -29,6 +29,14 @@ class WhatsAppConsentSerializer(WhatsAppConnectSerializer):
 
     number = serializers.CharField(max_length=32, trim_whitespace=True)
     consent = serializers.BooleanField()
+    code = serializers.CharField(
+        max_length=6,
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text="The code sent to the number (ask with /api/auth/phone/code/). Not needed for the "
+        "account's verified sign-in number.",
+    )
 
     def validate_consent(self, value: bool) -> bool:
         if not value:
@@ -42,6 +50,8 @@ class WhatsAppStateSerializer(serializers.Serializer):
     number_display = serializers.CharField(allow_blank=True)
     opted_in = serializers.BooleanField()
     opted_in_at = serializers.DateTimeField(allow_null=True)
+    account_number = serializers.CharField(allow_blank=True)
+    account_number_display = serializers.CharField(allow_blank=True)
 
 
 class InboxSerializer(serializers.ModelSerializer):

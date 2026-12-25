@@ -156,13 +156,23 @@ def state(user) -> dict:
 
     profile = getattr(user, "student_profile", None)
     number = number_for(user)
+    account = verified_account_number(user)
     return {
         "available": Channel.WHATSAPP in preferences.live_channels(),
         "number": number,
         "number_display": display(number) if number else "",
         "opted_in": opted_in(user),
         "opted_in_at": getattr(profile, "whatsapp_opted_in_at", None),
+        # The account's verified sign-in number: offered as a one-tap choice,
+        # and saved without a code because it is already proven.
+        "account_number": account,
+        "account_number_display": display(account) if account else "",
     }
+
+
+def verified_account_number(user) -> str:
+    """The number ``user`` signs in with, if it has been verified."""
+    return user.phone_e164 if user.phone_e164 and user.phone_verified_at else ""
 
 
 def send_test(user):
