@@ -16,7 +16,7 @@ from rest_framework.views import APIView
 
 from apps.core.idempotency import idempotent
 
-from . import data_rights, public_profile, services, uploads, vault
+from . import dashboard, data_rights, public_profile, services, uploads, vault
 from .models import DataExport, FundsCheck, OccupationCode, ProfileFact, UploadSession
 from .serializers import (
     CandidateDocumentSerializer,
@@ -624,3 +624,162 @@ class PublicProfileView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
         return Response(view)
+
+
+# --- Dashboard ---------------------------------------------------------------
+
+
+class DashboardStep(serializers.Serializer):
+    code = serializers.CharField()
+    name = serializers.CharField()
+
+
+class DashboardPlan(serializers.Serializer):
+    country = serializers.CharField()
+    steps = DashboardStep(many=True)
+    chosen_at = serializers.DateTimeField(allow_null=True)
+
+
+class DashboardTodo(serializers.Serializer):
+    id = serializers.UUIDField()
+    title = serializers.CharField()
+
+
+class DashboardTodos(serializers.Serializer):
+    open = serializers.IntegerField()
+    done = serializers.IntegerField()
+    total = serializers.IntegerField()
+    next = DashboardTodo(many=True)
+
+
+class DashboardQuest(serializers.Serializer):
+    title = serializers.CharField()
+    href = serializers.CharField()
+
+
+class DashboardJourney(serializers.Serializer):
+    xp = serializers.IntegerField()
+    level = serializers.IntegerField()
+    level_name = serializers.CharField()
+    next_level_xp = serializers.IntegerField(allow_null=True)
+    badges = serializers.IntegerField()
+    quests_done = serializers.IntegerField()
+    quests_total = serializers.IntegerField()
+    next_quest = DashboardQuest(allow_null=True)
+
+
+class DashboardStateCount(serializers.Serializer):
+    state = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class DashboardCard(serializers.Serializer):
+    id = serializers.UUIDField()
+    kind = serializers.CharField()
+    title = serializers.CharField()
+    organisation = serializers.CharField()
+    state = serializers.CharField()
+    state_label = serializers.CharField()
+    updated_at = serializers.DateTimeField()
+
+
+class DashboardTracker(serializers.Serializer):
+    active = serializers.IntegerField()
+    applied = serializers.IntegerField()
+    interviews = serializers.IntegerField()
+    offers = serializers.IntegerField()
+    by_state = DashboardStateCount(many=True)
+    recent = DashboardCard(many=True)
+
+
+class DashboardStudy(serializers.Serializer):
+    active = serializers.IntegerField()
+    submitted = serializers.IntegerField()
+    offers = serializers.IntegerField()
+
+
+class DashboardDeadline(serializers.Serializer):
+    id = serializers.UUIDField()
+    title = serializers.CharField()
+    organisation = serializers.CharField()
+    date = serializers.DateField()
+    days_left = serializers.IntegerField()
+
+
+class DashboardDeadlines(serializers.Serializer):
+    upcoming = serializers.IntegerField()
+    next = DashboardDeadline(many=True)
+
+
+class DashboardExpiring(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    expires_on = serializers.DateField()
+    expired = serializers.BooleanField()
+
+
+class DashboardDocuments(serializers.Serializer):
+    uploaded = serializers.IntegerField()
+    expiring = DashboardExpiring(many=True)
+    cvs = serializers.IntegerField()
+    cover_letters = serializers.IntegerField()
+    statements = serializers.IntegerField()
+
+
+class DashboardJobs(serializers.Serializer):
+    saved = serializers.IntegerField()
+    alerts_on = serializers.BooleanField()
+    answer_packs = serializers.IntegerField()
+
+
+class DashboardPractice(serializers.Serializer):
+    sessions = serializers.IntegerField()
+    completed = serializers.IntegerField()
+    last_at = serializers.DateTimeField(allow_null=True)
+
+
+class DashboardProfile(serializers.Serializer):
+    confirmed = serializers.IntegerField()
+    to_check = serializers.IntegerField()
+    shared = serializers.BooleanField()
+    views = serializers.IntegerField()
+
+
+class DashboardSubscription(serializers.Serializer):
+    plan = serializers.CharField()
+    paid = serializers.BooleanField()
+    ends_at = serializers.DateTimeField(allow_null=True)
+
+
+class DashboardActivity(serializers.Serializer):
+    kind = serializers.CharField()
+    text = serializers.CharField()
+    at = serializers.DateTimeField()
+    href = serializers.CharField()
+
+
+class DashboardSerializer(serializers.Serializer):
+    """Each section is null when it couldn't be read; the rest still arrive."""
+
+    first_name = serializers.CharField()
+    plan = DashboardPlan(allow_null=True)
+    todos = DashboardTodos(allow_null=True)
+    journey = DashboardJourney(allow_null=True)
+    tracker = DashboardTracker(allow_null=True)
+    study = DashboardStudy(allow_null=True)
+    deadlines = DashboardDeadlines(allow_null=True)
+    documents = DashboardDocuments(allow_null=True)
+    jobs = DashboardJobs(allow_null=True)
+    practice = DashboardPractice(allow_null=True)
+    profile = DashboardProfile(allow_null=True)
+    subscription = DashboardSubscription(allow_null=True)
+    activity = DashboardActivity(many=True, allow_null=True)
+
+
+class DashboardView(APIView):
+    """Everything the candidate is doing, in summary, in one read."""
+
+    @extend_schema(operation_id="ai_dashboard", responses=DashboardSerializer)
+    def get(self, request):
+        candidate = services.get_or_create_candidate(request.user)
+        return Response(DashboardSerializer(dashboard.summary(candidate)).data)
