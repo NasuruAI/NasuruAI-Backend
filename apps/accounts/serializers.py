@@ -231,6 +231,14 @@ class PhoneCodeSentSerializer(serializers.Serializer):
     )
 
 
+class AddPhoneSerializer(serializers.Serializer):
+    phone = serializers.CharField(max_length=32)
+    code = serializers.CharField(max_length=6, min_length=6)
+    whatsapp_updates = serializers.BooleanField(
+        required=False, default=False, help_text="Also send the account's updates to this number on WhatsApp."
+    )
+
+
 class PhoneVerifySerializer(serializers.Serializer):
     phone = serializers.CharField(max_length=32)
     code = serializers.CharField(max_length=6, min_length=6)

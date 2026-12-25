@@ -198,11 +198,8 @@ def verify_code(
     outcome = None
     with transaction.atomic():
         _lock(phone)
-        live = PhoneOtp.objects.select_for_update().filter(
-            phone_e164=phone, used_at__isnull=True, expires_at__gt=now, wrong_attempts__lt=MAX_WRONG_ATTEMPTS
-        )
-        expected = _hash(phone, code)
-        matched = code.isdigit() and any(hmac.compare_digest(otp.code_hash, expected) for otp in live)
+        live = _live_codes(phone, now)
+        matched = _matches(live, phone, code)
         existing = User.objects.filter(phone_e164=phone).first()
         if not matched:
             # A wrong guess costs every live code for the number, so sending
@@ -225,6 +222,66 @@ def verify_code(
     if existing is not None:
         return Verified(user=_signed_in(existing, now), created=False)
     return _create(phone, now, first_name=first_name, last_name=last_name)
+
+
+def _live_codes(phone: str, now):
+    return PhoneOtp.objects.select_for_update().filter(
+        phone_e164=phone, used_at__isnull=True, expires_at__gt=now, wrong_attempts__lt=MAX_WRONG_ATTEMPTS
+    )
+
+
+def _matches(live, phone: str, code: str) -> bool:
+    expected = _hash(phone, code)
+    return code.isdigit() and any(hmac.compare_digest(otp.code_hash, expected) for otp in live)
+
+
+def add_to_account(user: User, raw_phone: str, code: str) -> User:
+    """Check a code sent to ``raw_phone`` and make it the signed-in account's
+    verified number: for accounts made with an email before phone sign-in, and
+    for anyone changing their number. The code is asked for the usual way
+    (:func:`request_code`).
+
+    A number already on another account is refused, but only after a correct
+    code: by then the person has shown the number is theirs."""
+    phone = normalize(raw_phone)
+    code = (code or "").strip()
+    now = timezone.now()
+    outcome: PhoneAuthError | None = None
+    with transaction.atomic():
+        _lock(phone)
+        live = _live_codes(phone, now)
+        if not _matches(live, phone, code):
+            live.update(wrong_attempts=F("wrong_attempts") + 1)
+            outcome = PhoneAuthError(
+                "That code isn't right or has expired. Ask for a new one.", code="invalid_code"
+            )
+        else:
+            live.update(used_at=now)
+            if User.objects.filter(phone_e164=phone).exclude(pk=user.pk).exists():
+                outcome = _phone_taken()
+            else:
+                user.phone_e164 = phone
+                user.phone_verified_at = now
+                fields = ["phone_e164", "phone_verified_at"]
+                if not user.phone:
+                    user.phone = phone
+                    fields.append("phone")
+                try:
+                    with transaction.atomic():
+                        user.save(update_fields=fields)
+                except IntegrityError:
+                    # Another account took the number a moment ago.
+                    outcome = _phone_taken()
+    if outcome is not None:
+        raise outcome
+    return user
+
+
+def _phone_taken() -> PhoneAuthError:
+    return PhoneAuthError(
+        "This number is already on another Nasuru account. Sign in with it, or use a different number.",
+        code="phone_taken",
+    )
 
 
 def _signed_in(user: User, now) -> User:

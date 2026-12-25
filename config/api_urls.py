@@ -104,6 +104,7 @@ auth_patterns = [
     path("mfa/recovery-codes/", accounts_views.MfaRecoveryCodesView.as_view(), name="mfa-recovery-codes"),
     path("mfa/disable/", accounts_views.MfaDisableView.as_view(), name="mfa-disable"),
     path("me/", accounts_views.MeView.as_view(), name="me"),
+    path("me/phone/", accounts_views.AddPhoneView.as_view(), name="me-phone"),
 ]
 
 urlpatterns = [

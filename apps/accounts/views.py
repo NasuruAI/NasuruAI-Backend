@@ -11,11 +11,13 @@ from rest_framework.viewsets import ModelViewSet
 
 from apps.core import audit
 from apps.core.errors import ApiErrors
+from apps.notifications import whatsapp
 
 from . import mfa, phone_auth
 from .models import EmailVerificationToken, StudentProfile, User
 from .permissions import HasAdminPermission
 from .serializers import (
+    AddPhoneSerializer,
     AdminProfileSerializer,
     LoginSerializer,
     MfaCodeSerializer,
@@ -197,6 +199,7 @@ _PHONE_ERROR_STATUS = {
     "channel_unavailable": status.HTTP_400_BAD_REQUEST,
     "delivery_failed": status.HTTP_503_SERVICE_UNAVAILABLE,
     "account_inactive": status.HTTP_403_FORBIDDEN,
+    "phone_taken": status.HTTP_409_CONFLICT,
 }
 
 
@@ -276,6 +279,36 @@ class PhoneCodeVerifyView(APIView):
             PhoneAuthResultSerializer(payload).data,
             status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK,
         )
+
+
+@method_decorator(transaction.non_atomic_requests, name="dispatch")
+class AddPhoneView(APIView):
+    """Add a verified phone number to the signed-in account (accounts made with
+    an email before phone sign-in), or change it. Ask for the code with
+    ``phone/code/`` first. With ``whatsapp_updates`` the account's updates go
+    to the number on WhatsApp too."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "phone_verify"
+
+    @extend_schema(request=AddPhoneSerializer, responses={200: UserSerializer})
+    def post(self, request):
+        serializer = AddPhoneSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            user = phone_auth.add_to_account(request.user, data["phone"], data["code"])
+        except phone_auth.PhoneAuthError as error:
+            return _phone_error(error)
+        audit.record(
+            "phone_added", target=user, actor=user, metadata={"number": whatsapp.mask(user.phone_e164 or "")}
+        )
+        if data["whatsapp_updates"] and user.is_student:
+            try:
+                whatsapp.connect(user, user.phone_e164 or "")
+            except whatsapp.InvalidNumber:
+                pass  # The number is verified either way; WhatsApp can be turned on in settings.
+        return Response(UserSerializer(user).data)
 
 
 class MeView(APIView):
