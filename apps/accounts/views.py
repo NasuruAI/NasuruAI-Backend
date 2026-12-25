@@ -193,7 +193,8 @@ class PasswordChangeView(APIView):
 
 _PHONE_ERROR_STATUS = {
     "too_many_codes": status.HTTP_429_TOO_MANY_REQUESTS,
-    "whatsapp_not_yet": status.HTTP_429_TOO_MANY_REQUESTS,
+    "too_soon": status.HTTP_429_TOO_MANY_REQUESTS,
+    "channel_unavailable": status.HTTP_400_BAD_REQUEST,
     "delivery_failed": status.HTTP_503_SERVICE_UNAVAILABLE,
     "account_inactive": status.HTTP_403_FORBIDDEN,
 }
@@ -215,7 +216,8 @@ def _phone_error(error: phone_auth.PhoneAuthError) -> Response:
 # SMS leaves, and a wrong guess must stay counted although the request fails.
 @method_decorator(transaction.non_atomic_requests, name="dispatch")
 class PhoneCodeRequestView(APIView):
-    """Send a sign-in code by SMS, or by WhatsApp once the SMS has had a minute.
+    """Send a sign-in code on WhatsApp (or SMS, where it's set up); another can
+    be asked for, on either, once the last has had a minute.
     The same call signs up a new number and signs in an existing one."""
 
     permission_classes = [AllowAny]

@@ -6,8 +6,10 @@ it in. Nothing before a correct code reveals which of the two it is.
 
 The rules the story sets, and where each is enforced:
 
-* A code arrives by SMS; WhatsApp is offered once 60 s have passed without one
-  (``whatsapp_available_at`` in the response, checked again on request).
+* A code arrives on WhatsApp; SMS is the fallback where an SMS provider is set
+  up (``channels`` in the response lists what can deliver, first choice
+  first). A new code, on either channel, can be asked for once 60 s have
+  passed (``resend_available_at``, checked again on request).
 * At most five codes per number per hour. The sixth request is told when it can
   try again. The count is taken under a per-number advisory lock, so parallel
   requests cannot slip past it.
@@ -41,7 +43,10 @@ from .models import PhoneOtp, User
 CODE_TTL = timedelta(minutes=10)
 MAX_CODES_PER_HOUR = 5
 MAX_WRONG_ATTEMPTS = 5
-WHATSAPP_AFTER = timedelta(seconds=60)
+RESEND_AFTER = timedelta(seconds=60)
+
+
+CHANNEL_NAMES: dict[str, str] = {PhoneOtp.Channel.WHATSAPP: "WhatsApp", PhoneOtp.Channel.SMS: "SMS"}
 
 
 class PhoneAuthError(Exception):
@@ -62,7 +67,13 @@ class InvalidNumber(PhoneAuthError):
 class CodeSent:
     channel: str
     expires_at: datetime
-    whatsapp_available_at: datetime
+    resend_available_at: datetime
+    channels: list[str]
+
+    @property
+    def whatsapp_available_at(self) -> datetime:
+        """The old name of ``resend_available_at``, for clients not yet updated."""
+        return self.resend_available_at
 
 
 @dataclass
@@ -100,12 +111,25 @@ def _lock(phone: str) -> None:
         cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [f"phone-otp:{phone}"])
 
 
-def request_code(raw_phone: str, *, channel: str = PhoneOtp.Channel.SMS, ip: str | None = None) -> CodeSent:
-    """Create and send a code. Raises :class:`PhoneAuthError` when the number,
-    the hourly limit or the WhatsApp wait says no."""
+def request_code(raw_phone: str, *, channel: str = "", ip: str | None = None) -> CodeSent:
+    """Create and send a code, on ``channel`` or the first choice when it's
+    blank. Raises :class:`PhoneAuthError` when the number, the channel, the
+    hourly limit or the wait between codes says no."""
     phone = normalize(raw_phone)
-    if channel not in PhoneOtp.Channel.values:
-        raise PhoneAuthError("Choose SMS or WhatsApp.", code="invalid_channel")
+    if channel and channel not in PhoneOtp.Channel.values:
+        raise PhoneAuthError("Choose WhatsApp or SMS.", code="invalid_channel")
+    channels = otp_delivery.available_channels()
+    if not channels:
+        raise PhoneAuthError(
+            "We can't send sign-in codes just now. Try again in a few minutes.", code="delivery_failed"
+        )
+    channel = channel or channels[0]
+    if channel not in channels:
+        other = CHANNEL_NAMES[channels[0]]
+        raise PhoneAuthError(
+            f"We can't send codes by {CHANNEL_NAMES[channel]} at the moment. Ask for it on {other}.",
+            code="channel_unavailable",
+        )
     now = timezone.now()
     code = f"{secrets.randbelow(1_000_000):06d}"
 
@@ -123,19 +147,12 @@ def request_code(raw_phone: str, *, channel: str = PhoneOtp.Channel.SMS, ip: str
                 code="too_many_codes",
                 retry_at=retry_at,
             )
-        last_sms = max((at for at, kind in recent if kind == PhoneOtp.Channel.SMS), default=None)
-        if channel == PhoneOtp.Channel.WHATSAPP:
-            if last_sms is None:
-                raise PhoneAuthError(
-                    "Ask for an SMS code first; WhatsApp is offered if it doesn't arrive.",
-                    code="whatsapp_not_yet",
-                )
-            if now < last_sms + WHATSAPP_AFTER:
-                raise PhoneAuthError(
-                    "Give the SMS a minute to arrive before switching to WhatsApp.",
-                    code="whatsapp_not_yet",
-                    retry_at=last_sms + WHATSAPP_AFTER,
-                )
+        if recent and now < recent[-1][0] + RESEND_AFTER:
+            raise PhoneAuthError(
+                "Give the last code a minute to arrive before asking for another.",
+                code="too_soon",
+                retry_at=recent[-1][0] + RESEND_AFTER,
+            )
         otp = PhoneOtp.objects.create(
             phone_e164=phone,
             channel=channel,
@@ -150,13 +167,16 @@ def request_code(raw_phone: str, *, channel: str = PhoneOtp.Channel.SMS, ip: str
     except otp_delivery.DeliveryFailed as exc:
         # The failed attempt does not count towards the hourly limit.
         PhoneOtp.objects.filter(pk=otp.pk).delete()
+        others = [CHANNEL_NAMES[c] for c in channels if c != channel]
+        hint = f", or ask for it by {others[0]}" if others else ""
         raise PhoneAuthError(
-            "We couldn't send the code just now. Try again, or choose WhatsApp.", code="delivery_failed"
+            f"We couldn't send the code on {CHANNEL_NAMES[channel]} just now. Try again{hint}.",
+            code="delivery_failed",
         ) from exc
 
-    # WhatsApp was only allowed after an SMS, so last_sms is set on that path.
-    sms_at = last_sms if channel == PhoneOtp.Channel.WHATSAPP and last_sms is not None else now
-    return CodeSent(channel=channel, expires_at=otp.expires_at, whatsapp_available_at=sms_at + WHATSAPP_AFTER)
+    return CodeSent(
+        channel=channel, expires_at=otp.expires_at, resend_available_at=now + RESEND_AFTER, channels=channels
+    )
 
 
 def verify_code(
