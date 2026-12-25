@@ -264,3 +264,42 @@ def test_help_pages_are_seeded_and_live():
     assert "+234 812 934 1700" in pages["help:support"].normalized_text
     assert "/ai/documents" in pages["help:app-map"].normalized_text
     assert "sister company" in pages["help:agency"].normalized_text
+
+
+def test_a_reply_whose_task_died_stops_answering_and_frees_the_chat(ai_client, fake_llm):
+    """The worker was lost mid-answer: the task is dead but the placeholder never
+    got a reply. Reading the chat turns it into the failure message, and the
+    next question is accepted, instead of "answering" for ever."""
+    from apps.taskq.models import TaskRun
+
+    started = send(ai_client, "What is proof of funds?")
+    placeholder = HelpMessage.objects.get(kind="answering")
+    TaskRun.objects.filter(pk=placeholder.task_id).update(state=TaskRun.State.DEAD)
+
+    data = ai_client.get(f"{BASE}/help/conversations/{started.data['id']}/").data
+    assert data["answering"] is False
+    assert data["messages"][-1]["kind"] == "failed" and data["messages"][-1]["text"] == help.FAILED
+
+    again = send(ai_client, "And how much is it?", conversation=started.data["id"])
+    assert again.status_code == 202
+
+
+def test_a_reply_waiting_too_long_is_given_up_on(ai_client, fake_llm):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.guidance import services
+
+    started = send(ai_client, "What is proof of funds?")
+    long_ago = timezone.now() - services.HELP_REPLY_GIVE_UP - timedelta(minutes=1)
+    for kind, offset in (("question", 0), ("answering", 1)):
+        HelpMessage.objects.filter(kind=kind).update(created_at=long_ago + timedelta(seconds=offset))
+    data = ai_client.get(f"{BASE}/help/conversations/{started.data['id']}/").data
+    assert data["answering"] is False and data["messages"][-1]["kind"] == "failed"
+
+
+def test_a_reply_still_being_worked_on_is_left_alone(ai_client, fake_llm):
+    started = send(ai_client, "What is proof of funds?")
+    data = ai_client.get(f"{BASE}/help/conversations/{started.data['id']}/").data
+    assert data["answering"] is True

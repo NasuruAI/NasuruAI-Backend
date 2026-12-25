@@ -72,6 +72,8 @@ class AnswerView(APIView):
     @extend_schema(responses=GuideAnswerSerializer)
     def get(self, request, answer_id):
         answer = get_object_or_404(GuideAnswer.objects.select_related("route"), pk=answer_id)
+        if services.settle_stuck_answer(answer):
+            answer.refresh_from_db()
         return Response({**GuideAnswerSerializer(answer).data, "disclaimer": services.DISCLAIMER})
 
 
@@ -256,4 +258,7 @@ class HelpMessageView(APIView):
 class HelpConversationView(APIView):
     @extend_schema(responses=HelpConversationSerializer)
     def get(self, request, conversation_id):
-        return Response(HelpConversationSerializer(_help_conversation(request, conversation_id)).data)
+        conversation = _help_conversation(request, conversation_id)
+        if services.settle_stuck_replies(conversation):
+            conversation = _help_conversation(request, conversation_id)
+        return Response(HelpConversationSerializer(conversation).data)
