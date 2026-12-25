@@ -426,3 +426,91 @@ def test_guidance_data_is_edited_by_researchers(ai_client, researcher_client, ro
     assert (
         timezone.now() - timedelta(minutes=1) < CredentialGuide.objects.get(pk=created.data["id"]).verified_at
     )
+
+
+# --- Shortened quotes and the retry -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("quote", "expected"),
+    [
+        # Each part is on the page, in order: a faithful shortened quote.
+        ("You must have a job offer ... before you apply.", True),
+        ("You must have a job offer […] before you apply.", True),
+        ("You must have a job offer… You must usually be paid at least £41,700 per year.", True),
+        # Parts out of order, a part not on the page, or a part too short to mean anything.
+        ("You can apply up to 3 months ... You must have a job offer", False),
+        ("You must have a job offer ... from any employer worldwide.", False),
+        ("You must have a job offer from an approved ... UK", False),
+    ],
+)
+def test_a_shortened_quote_counts_only_when_every_part_is_on_the_page_in_order(route, quote, expected):
+    page = ask._normal(PAGE)
+    assert ask.quoted_in(quote, page) is expected
+
+
+def test_a_shortened_quote_passes_the_verbatim_check(route):
+    source = route.guide_source
+    shortened = ask.Answer(
+        answerable=True,
+        claims=[
+            ask.Claim(
+                sentence="You need a job offer before you apply.",
+                source_id=str(source.pk),
+                quote="You must have a job offer ... before you apply.",
+            )
+        ],
+    )
+    kept, problems = ask.verify(shortened, [source])
+    assert len(kept) == 1 and not problems
+
+
+def _first_try(source):
+    return {
+        "answerable": True,
+        "claims": [
+            claim(
+                "You need a job offer before you apply.",
+                "You must have a job offer from an approved UK employer before you apply.",
+                source,
+            ),
+            claim("It costs £500.", "Fees are £500", source),
+        ],
+    }
+
+
+def test_a_retry_that_gives_up_keeps_the_sentences_that_already_checked_out(route, fake_llm):
+    source = route.guide_source
+    fake_llm.script(ask.PURPOSE, _first_try(source), {"answerable": False, "claims": []})
+    fake_llm.script(ask.GROUNDING_PURPOSE, {"unsupported": []})
+
+    result = ask.answer(route, "What do I need?", [source])
+
+    assert result["status"] == "answered" and result["partial"] is True
+    assert result["answer"] == "You need a job offer before you apply."
+
+
+def test_a_retry_with_less_than_the_first_try_keeps_the_first_try(route, fake_llm):
+    source = route.guide_source
+    worse = {"answerable": True, "claims": [claim("It costs £500.", "Fees are £500 in total", source)]}
+    fake_llm.script(ask.PURPOSE, _first_try(source), worse)
+    fake_llm.script(ask.GROUNDING_PURPOSE, {"unsupported": []}, {"unsupported": []})
+
+    result = ask.answer(route, "What do I need?", [source])
+
+    assert result["status"] == "answered" and result["partial"] is True
+    assert result["answer"] == "You need a job offer before you apply."
+
+
+def test_an_answer_whose_task_died_is_asked_again(ai_client, route, fake_llm):
+    from apps.taskq.models import TaskRun
+
+    started = ask_api(ai_client)
+    stuck = GuideAnswer.objects.get(pk=started.data["id"])
+    TaskRun.objects.filter(pk=stuck.task_id).update(state=TaskRun.State.DEAD)
+
+    polled = ai_client.get(f"{BASE}/guide/answers/{stuck.pk}/").data
+    assert polled["status"] == "failed"  # whoever is polling stops waiting
+
+    again = ask_api(ai_client)
+    assert again.status_code == 202 and again.data["id"] != str(stuck.pk)

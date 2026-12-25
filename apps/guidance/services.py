@@ -36,6 +36,35 @@ class GuidanceError(Exception):
 # ---------------------------------------------------------------------------
 
 
+# Longer than every attempt of ``guidance.answer`` can take.
+GUIDE_ANSWER_GIVE_UP = timedelta(minutes=15)
+
+
+def _answer_is_stuck(answer: GuideAnswer) -> bool:
+    """Still "answering", but its task has finished without storing anything
+    (the worker was lost, or an unexpected error), or no run could still be going.
+    Such an answer is asked again instead of being served for ever."""
+    from apps.taskq.models import TaskRun
+
+    if answer.status != GuideAnswer.Status.ANSWERING:
+        return False
+    if answer.created_at < timezone.now() - GUIDE_ANSWER_GIVE_UP:
+        return True
+    if answer.task_id is None:
+        return False
+    return TaskRun.objects.filter(pk=answer.task_id, state__in=TaskRun.FINISHED_STATES).exists()
+
+
+def settle_stuck_answer(answer: GuideAnswer) -> bool:
+    """Mark a stuck answer failed, so whoever is waiting on it stops waiting."""
+    if not _answer_is_stuck(answer):
+        return False
+    GuideAnswer.objects.filter(pk=answer.pk, status=GuideAnswer.Status.ANSWERING).update(
+        status=GuideAnswer.Status.FAILED, updated_at=timezone.now()
+    )
+    return True
+
+
 def ask_question(route, question: str, *, owner=None) -> tuple[GuideAnswer, bool]:
     """``(answer, fresh)``: a cached answer for the same question on the same
     page versions, or a new one being written."""
@@ -49,6 +78,8 @@ def ask_question(route, question: str, *, owner=None) -> tuple[GuideAnswer, bool
         )
     key = ask.cache_key(route, question, sources)
     existing = GuideAnswer.objects.filter(cache_key=key).first()
+    if existing is not None and _answer_is_stuck(existing):
+        existing.status = GuideAnswer.Status.FAILED
     if existing is not None and existing.status != GuideAnswer.Status.FAILED:
         GuideAnswer.objects.filter(pk=existing.pk).update(asked_count=F("asked_count") + 1)
         return existing, False
@@ -340,6 +371,30 @@ def help_conversation(user, conversation_id=None):
     return HelpConversation.objects.create(user=user)
 
 
+# Longer than every attempt of ``guidance.help_reply`` can take (3 × 180s
+# leases plus retry backoff), so a reply still being worked on is never cut off.
+HELP_REPLY_GIVE_UP = timedelta(minutes=15)
+
+
+def settle_stuck_replies(conversation) -> int:
+    """A reply whose task has finished without storing anything (the worker was
+    lost, or it crashed on an error the task doesn't expect), or that has been
+    waiting longer than any run could take, becomes the "something went wrong"
+    message. Otherwise the chat would show "answering" for ever and refuse the
+    next question."""
+    from apps.taskq.models import TaskRun
+
+    from . import help
+    from .models import HelpMessage
+
+    waiting = conversation.messages.filter(kind=HelpMessage.Kind.ANSWERING)
+    finished = TaskRun.objects.filter(state__in=TaskRun.FINISHED_STATES).values("id")
+    stuck = waiting.filter(Q(task_id__in=finished) | Q(created_at__lt=timezone.now() - HELP_REPLY_GIVE_UP))
+    return stuck.update(
+        kind=HelpMessage.Kind.FAILED, text=help.FAILED, citations=[], updated_at=timezone.now()
+    )
+
+
 def send_help_message(user, text: str, *, conversation_id=None, route: str = ""):
     """Store the question and a placeholder reply. A request for a person is
     answered at once; anything else is answered by the ``guidance.help_reply`` task."""
@@ -352,6 +407,7 @@ def send_help_message(user, text: str, *, conversation_id=None, route: str = "")
     if len(text) > HELP_MAX_CHARS:
         raise GuidanceError(f"Keep it under {HELP_MAX_CHARS} characters.")
     conversation = help_conversation(user, conversation_id)
+    settle_stuck_replies(conversation)
     if conversation.messages.filter(kind=HelpMessage.Kind.ANSWERING).exists():
         raise GuidanceError("Wait for the answer to your last question first.")
     with transaction.atomic():
