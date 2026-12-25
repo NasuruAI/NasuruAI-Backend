@@ -3,11 +3,13 @@ settings, templates per kind of message, failure handling, and deadline
 reminders for Study applications."""
 
 from datetime import timedelta
+from unittest import mock
 
 import pytest
 import requests
 from django.utils import timezone
 
+from apps.accounts import otp_delivery, phone_auth
 from apps.applications import reminders
 from apps.applications.models import Application, ChecklistItemInstance
 from apps.applications.services import generate_checklist
@@ -95,10 +97,22 @@ def test_numbers_that_cannot_be_messaged_are_refused(typed):
 # --- Settings: the number and consent ------------------------------------------------------------
 
 
+def code_for(number: str) -> str:
+    """Ask for a code for ``number`` the way the settings screen does, and read it."""
+    sent: list[str] = []
+    with mock.patch.object(otp_delivery, "send", lambda channel, phone, code: sent.append(code)):
+        phone_auth.request_code(number)
+    return sent[-1]
+
+
 def test_a_number_can_be_saved_before_whatsapp_is_live_and_is_used_once_it_is(ai_client, ai_user, settings):
     body = ai_client.get(f"{BASE}/preferences/").json()
     assert body["whatsapp"]["available"] is False
-    saved = ai_client.put(f"{BASE}/whatsapp/", {"number": "08012345678", "consent": True}, format="json")
+    saved = ai_client.put(
+        f"{BASE}/whatsapp/",
+        {"number": "08012345678", "consent": True, "code": code_for("08012345678")},
+        format="json",
+    )
     assert saved.status_code == 200
     assert saved.json()["whatsapp"]["opted_in"] is True
     # Nothing goes to WhatsApp yet, and there's nothing to test.
@@ -124,7 +138,11 @@ def test_a_candidate_adds_their_number_and_consents(ai_client, ai_user, zoho):
     invalid = ai_client.put(f"{BASE}/whatsapp/", {"number": "12345", "consent": True}, format="json")
     assert invalid.status_code == 400 and invalid.json()["code"] == "invalid_number"
 
-    saved = ai_client.put(f"{BASE}/whatsapp/", {"number": "0801 234 5678", "consent": True}, format="json")
+    saved = ai_client.put(
+        f"{BASE}/whatsapp/",
+        {"number": "0801 234 5678", "consent": True, "code": code_for("0801 234 5678")},
+        format="json",
+    )
     assert saved.status_code == 200
     body = saved.json()
     assert body["whatsapp"]["number"] == "+2348012345678"
@@ -137,6 +155,46 @@ def test_a_candidate_adds_their_number_and_consents(ai_client, ai_user, zoho):
 
     ai_user.student_profile.refresh_from_db()
     assert ai_user.student_profile.whatsapp == "+2348012345678"
+
+
+def test_a_new_number_needs_the_code_we_sent_it(ai_client, ai_user, zoho):
+    unproven = ai_client.put(f"{BASE}/whatsapp/", {"number": "08012345678", "consent": True}, format="json")
+    assert unproven.status_code == 400 and unproven.json()["code"] == "code_required"
+
+    real = code_for("08012345678")
+    guess = "000000" if real != "000000" else "111111"
+    wrong = ai_client.put(
+        f"{BASE}/whatsapp/", {"number": "08012345678", "consent": True, "code": guess}, format="json"
+    )
+    assert wrong.status_code == 400 and wrong.json()["code"] == "invalid_code"
+    ai_user.student_profile.refresh_from_db()
+    assert ai_user.student_profile.whatsapp_opted_in_at is None
+
+    right = ai_client.put(
+        f"{BASE}/whatsapp/", {"number": "08012345678", "consent": True, "code": real}, format="json"
+    )
+    assert right.status_code == 200 and right.json()["whatsapp"]["opted_in"] is True
+
+
+def test_the_verified_sign_in_number_is_offered_and_needs_no_code(ai_client, ai_user, zoho):
+    ai_user.phone_e164 = "+2348012345678"
+    ai_user.phone_verified_at = timezone.now()
+    ai_user.save(update_fields=["phone_e164", "phone_verified_at"])
+
+    state = ai_client.get(f"{BASE}/preferences/").json()["whatsapp"]
+    assert state["account_number"] == "+2348012345678"
+    assert state["account_number_display"] == "+234 801 234 5678"
+
+    saved = ai_client.put(f"{BASE}/whatsapp/", {"number": "0801 234 5678", "consent": True}, format="json")
+    assert saved.status_code == 200 and saved.json()["whatsapp"]["number"] == "+2348012345678"
+
+
+def test_an_unverified_sign_in_number_still_needs_a_code(ai_client, ai_user, zoho):
+    ai_user.phone_e164 = "+2348012345678"
+    ai_user.save(update_fields=["phone_e164"])
+    assert ai_client.get(f"{BASE}/preferences/").json()["whatsapp"]["account_number"] == ""
+    response = ai_client.put(f"{BASE}/whatsapp/", {"number": "08012345678", "consent": True}, format="json")
+    assert response.json()["code"] == "code_required"
 
 
 def test_turning_whatsapp_off_stops_messages(ai_client, connected):

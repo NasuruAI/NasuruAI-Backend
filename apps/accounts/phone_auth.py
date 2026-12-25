@@ -249,14 +249,9 @@ def add_to_account(user: User, raw_phone: str, code: str) -> User:
     outcome: PhoneAuthError | None = None
     with transaction.atomic():
         _lock(phone)
-        live = _live_codes(phone, now)
-        if not _matches(live, phone, code):
-            live.update(wrong_attempts=F("wrong_attempts") + 1)
-            outcome = PhoneAuthError(
-                "That code isn't right or has expired. Ask for a new one.", code="invalid_code"
-            )
+        if not _spend(phone, code, now):
+            outcome = _invalid_code()
         else:
-            live.update(used_at=now)
             if User.objects.filter(phone_e164=phone).exclude(pk=user.pk).exists():
                 outcome = _phone_taken()
             else:
@@ -275,6 +270,37 @@ def add_to_account(user: User, raw_phone: str, code: str) -> User:
     if outcome is not None:
         raise outcome
     return user
+
+
+def confirm_number(raw_phone: str, code: str) -> str:
+    """Check a code sent to ``raw_phone`` (asked for with :func:`request_code`)
+    and spend it. Returns the number in E.164, or raises ``invalid_code``.
+
+    For numbers that aren't a sign-in, such as the WhatsApp number in
+    notification settings: proof the person can read messages on it."""
+    phone = normalize(raw_phone)
+    code = (code or "").strip()
+    with transaction.atomic():
+        _lock(phone)
+        matched = _spend(phone, code, timezone.now())
+    if not matched:
+        raise _invalid_code()
+    return phone
+
+
+def _spend(phone: str, code: str, now) -> bool:
+    """Inside a transaction holding the number's lock: spend every live code if
+    ``code`` is one of them, otherwise count a wrong guess against them all."""
+    live = _live_codes(phone, now)
+    if not _matches(live, phone, code):
+        live.update(wrong_attempts=F("wrong_attempts") + 1)
+        return False
+    live.update(used_at=now)
+    return True
+
+
+def _invalid_code() -> PhoneAuthError:
+    return PhoneAuthError("That code isn't right or has expired. Ask for a new one.", code="invalid_code")
 
 
 def _phone_taken() -> PhoneAuthError:
