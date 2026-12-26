@@ -94,7 +94,7 @@ class PostAdmin(admin.ModelAdmin):
         (
             "Featured image",
             {
-                "fields": ("hero_image", "hero_alt", "hero_caption", "hero_credit"),
+                "fields": ("hero_image", "hero_image_url", "hero_alt", "hero_caption", "hero_credit"),
                 "description": (
                     "Alt text is required whenever there is an image — that is WCAG 1.1.1, not a "
                     "preference. Caption and credit are optional and do a different job."

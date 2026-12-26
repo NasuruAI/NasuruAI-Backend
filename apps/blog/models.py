@@ -155,6 +155,11 @@ class Post(BaseModel):
     )
 
     hero_image = models.ImageField(upload_to="blog/heroes/", null=True, blank=True, max_length=500)
+    hero_image_url = models.URLField(
+        max_length=500,
+        blank=True,
+        help_text="An image hosted elsewhere (e.g. Unsplash). Used when no image is uploaded.",
+    )
     hero_alt = models.CharField(
         max_length=200,
         blank=True,
@@ -260,7 +265,7 @@ class Post(BaseModel):
             raise ValidationError(
                 {"published_by": "A person has to take responsibility for publishing a post."}
             )
-        if self.hero_image and not self.hero_alt.strip():
+        if (self.hero_image or self.hero_image_url) and not self.hero_alt.strip():
             # Not a setting, and never will be: WCAG 1.1.1 is not a preference.
             raise ValidationError({"hero_alt": "Describe the image. An article hero is never decorative."})
         if self.canonical_url and self.canonical_url.strip().rstrip("/").endswith(self.slug):

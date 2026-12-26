@@ -316,29 +316,6 @@ def test_a_student_cannot_read_the_staff_pricing(as_student, no_throttling):
     assert as_student.get("/api/admin/pricing/").status_code == 403
 
 
-# ---------------------------------------------------------------------------
-# The blog's house-style scan follows the fee
-# ---------------------------------------------------------------------------
-
-
-def test_the_scan_permits_the_current_fee_and_only_that(fresh_pricing):
-    from apps.blog import ai
-
-    assert ai.review_flags("The access fee is ₦5,000.").ok
-    assert not ai.review_flags("The access fee is ₦7,500.").ok
-
-
-def test_changing_the_fee_starts_flagging_the_old_one(fresh_pricing):
-    """An old article still saying ₦5,000 is a wrong number on a live page."""
-    from apps.blog import ai
-
-    fresh_pricing.access_fee_amount = Decimal("7500.00")
-    fresh_pricing.save()
-
-    assert not ai.review_flags("The access fee is ₦5,000.").ok
-    assert ai.review_flags("The access fee is ₦7,500.").ok
-
-
 def test_the_house_style_prompt_quotes_the_live_fee(fresh_pricing):
     from apps.blog import ai
 

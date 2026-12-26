@@ -12,12 +12,11 @@ Three constraints are baked into the house style below rather than left to
 whoever is writing the prompt on the day, because breaking any of them is a
 business problem and not a style problem:
 
-* **No country is ever named.** Students learn which countries and which
-  schools when they pay. An article that names one gives away the product and
-  contradicts the rest of the site.
-* **No number we have not verified.** No placement counts, no success rates, no
-  tuition figures, no processing times. The site's whole argument is that we
-  only say things you can check.
+* **No number we have not verified.** Countries, routes, fees and salaries are
+  the content (the route guides are built from them), but every figure has to
+  come from an official source the reader can check. No placement counts, no
+  success rates. The site's whole argument is that we only say things you can
+  check.
 * **Admission first, then the visa.** Getting that order wrong in public is the
   single most damaging thing we could publish, because acting on it wastes a
   student's money.
@@ -83,15 +82,12 @@ prose as {fee_formatted} - covers all of it, from the first list of schools to
 landing on campus.
 
 HARD RULES - breaking any of these makes the draft unusable
-1. Never name a country, a city, or a school. Not as an example, not as an
-   aside, not "such as". Which countries and which schools is what the fee
-   buys. Write about the process, the requirements, the documents, the
-   decisions.
-2. Never state a number the agency has not published: no placement counts, no
-   success or approval rates, no tuition amounts, no visa processing times, no
-   "X% of students". If a number would help, write the sentence without it or
-   say plainly that it varies and the reader should ask. The access fee is the
-   only figure you may state.
+1. Name countries, routes and official requirements freely, but only state
+   facts an official government source supports, and say where they come from.
+2. Never invent a number: no placement counts, no success or approval rates,
+   no "X% of students". A fee, salary threshold or processing time is fine only
+   when it is the official figure; if you are not sure of it, write the
+   sentence without it and tell the reader to check the official page.
 3. Admission comes first, then the visa. Never imply a visa can be pursued
    before an admission letter exists.
 4. Never guarantee an outcome - no admission, no visa, no scholarship is
@@ -291,94 +287,6 @@ VISA_ORDER_PATTERNS = [
     ),
 ]
 
-# Not exhaustive and not meant to be — it catches the ones a model reaches for
-# when writing about study abroad for a Nigerian audience.
-COUNTRY_WORDS = [
-    "uk",
-    "united kingdom",
-    "britain",
-    "british",
-    "england",
-    "scotland",
-    "wales",
-    "ireland",
-    "irish",
-    "usa",
-    "united states",
-    "america",
-    "american",
-    "canada",
-    "canadian",
-    "germany",
-    "german",
-    "france",
-    "french",
-    "poland",
-    "polish",
-    "hungary",
-    "hungarian",
-    "czechia",
-    "czech",
-    "netherlands",
-    "dutch",
-    "belgium",
-    "sweden",
-    "swedish",
-    "norway",
-    "finland",
-    "denmark",
-    "austria",
-    "switzerland",
-    "italy",
-    "italian",
-    "spain",
-    "spanish",
-    "portugal",
-    "malta",
-    "cyprus",
-    "turkey",
-    "china",
-    "chinese",
-    "japan",
-    "korea",
-    "malaysia",
-    "australia",
-    "australian",
-    "new zealand",
-    "dubai",
-    "qatar",
-    "russia",
-    "ukraine",
-    "latvia",
-    "lithuania",
-    "estonia",
-    "romania",
-    "bulgaria",
-    "greece",
-    "croatia",
-    "slovakia",
-    "slovenia",
-    "belarus",
-    "georgia",
-    "armenia",
-    "india",
-    "brazil",
-    "mexico",
-    "argentina",
-    "south africa",
-    "egypt",
-    "morocco",
-    "tunisia",
-]
-
-# Any figure that is not the access fee. Matched loosely, then filtered.
-NUMBER_PATTERN = re.compile(
-    r"(?:₦|N|NGN|\$|£|€)\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|million|thousand))?"
-    r"|\d[\d,]*(?:\.\d+)?\s?%"
-    r"|(?<![\w.])\d[\d,]{2,}(?![\w.])",
-    re.IGNORECASE,
-)
-
 
 @dataclass
 class Flag:
@@ -407,13 +315,8 @@ def _context(text: str, start: int, end: int, radius: int = 60) -> str:
     return " ".join(snippet.split())
 
 
-#: Currency markers a figure may be written with, longest first so "NGN" is
-#: matched before the bare "N".
-CURRENCY_PREFIXES = ("NGN", "₦", "$", "£", "€", "N")
-
-
 def _pricing():
-    """The live pricing row.
+    """The live pricing row (for the access fee quoted in the prompt).
 
     Imported lazily: apps.payments imports nothing from apps.blog, and keeping it
     that way means neither app needs to know the other exists at import time.
@@ -421,25 +324,6 @@ def _pricing():
     from apps.payments.pricing import Pricing
 
     return Pricing.load()
-
-
-def allowed_figures() -> set[str]:
-    """The only figures published copy may state.
-
-    Derived from the pricing row rather than written down here, so raising the
-    fee to ₦7,500 both permits "7,500" and starts flagging every surviving
-    "5,000" in an old article — which is now a wrong number on a live page.
-    """
-    return _pricing().allowed_figures
-
-
-def _is_access_fee(raw: str, permitted: set[str]) -> bool:
-    digits = raw.strip()
-    for prefix in CURRENCY_PREFIXES:
-        if digits.upper().startswith(prefix):
-            digits = digits[len(prefix) :].strip()
-            break
-    return digits in permitted
 
 
 def review_flags(text: str) -> Review:
@@ -450,33 +334,9 @@ def review_flags(text: str) -> Review:
     """
     review = Review()
     lowered = text.lower()
-    permitted = allowed_figures()
 
     for pattern, why in GUARANTEE_PATTERNS + VISA_ORDER_PATTERNS:
         for match in re.finditer(pattern, lowered):
             review.flags.append(Flag("claim", _context(text, match.start(), match.end()), why))
-
-    for word in COUNTRY_WORDS:
-        for match in re.finditer(rf"(?<!\w){re.escape(word)}(?!\w)", lowered):
-            review.flags.append(
-                Flag(
-                    "country",
-                    _context(text, match.start(), match.end()),
-                    f'Names a place ("{word}"). Which countries is what the fee buys.',
-                )
-            )
-
-    for match in NUMBER_PATTERN.finditer(text):
-        raw = match.group(0).strip()
-        if _is_access_fee(raw, permitted):
-            continue
-        review.flags.append(
-            Flag(
-                "figure",
-                _context(text, match.start(), match.end()),
-                f'States a figure ("{raw}"). Verify it or cut it — the access fee is the '
-                "only figure we publish.",
-            )
-        )
 
     return review
