@@ -272,21 +272,9 @@ def test_guarantees_are_flagged(body):
     assert any(f.kind == "claim" for f in review.flags)
 
 
-def test_naming_a_country_is_flagged():
-    review = ai.review_flags("Many students choose Germany for its tuition-free universities.")
-    assert any(f.kind == "country" for f in review.flags)
-
-
-def test_unverified_figures_are_flagged_but_the_access_fee_is_not(access_fee):
-    """The permitted figure is read from the pricing row, never typed here.
-
-    This test used to hardcode ₦5,000 and passed only because the code did too.
-    It now asks what the fee actually is — which is also how it caught that the
-    environment was charging ₦50,000.
-    """
-    review = ai.review_flags("Living costs run to ₦18,000,000 a year.")
-    assert any(f.kind == "figure" for f in review.flags)
-    assert ai.review_flags(f"The access fee is {access_fee.formatted_access_fee}.").ok
+def test_countries_and_official_figures_are_allowed():
+    """The route guides are about countries and their official fees, so neither is flagged any more."""
+    assert ai.review_flags("The UK Skilled Worker visa costs £769 and needs a salary of at least £41,700.").ok
 
 
 def test_visa_before_admission_is_flagged():
@@ -570,7 +558,7 @@ def test_the_review_task_runs_without_a_model_call(api, editor, settings, no_thr
     )
     assert response.status_code == 200
     kinds = {f["kind"] for f in response.data["review"]["flags"]}
-    assert {"claim", "country"} <= kinds
+    assert "claim" in kinds
 
 
 def test_ai_assist_validates_what_each_task_needs(api, editor, settings, no_throttling):

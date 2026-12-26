@@ -188,6 +188,8 @@ class PostListSerializer(serializers.ModelSerializer):
         """The post's own image, or the configured site-wide fallback."""
         if post.hero_image:
             return post.hero_image.url
+        if post.hero_image_url:
+            return post.hero_image_url
         fallback = BlogSettings.load().default_featured_image
         return fallback.url if fallback else None
 
@@ -346,6 +348,7 @@ class AdminPostSerializer(serializers.ModelSerializer):
             "author_name",
             "published_by_name",
             "hero_image",
+            "hero_image_url",
             "hero_alt",
             "meta_title",
             "meta_description",
